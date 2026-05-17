@@ -6781,39 +6781,72 @@ mod tests {
     }
 
     #[test]
-    fn plugin_quest_cmux_selector_uses_fresh_pane_like_other_selectors() {
+    fn plugin_cmux_selectors_reuse_existing_hud_surface_before_creating_new_pane() {
         let script_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh");
         let script = std::fs::read_to_string(&script_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", script_path.display()));
         let start = script
-            .find("open_cmux_quest_selector_pane()")
-            .expect("quest cmux selector function exists");
+            .find("open_cmux_selector_surface()")
+            .expect("shared cmux selector function exists");
         let tail = &script[start..];
         let end = tail
             .find("\nclose_cmux_panel()")
-            .expect("quest cmux selector function has close_cmux_panel boundary");
+            .expect("shared cmux selector function has close_cmux_panel boundary");
         let function = &tail[..end];
 
         assert!(
-            function.contains(r#""$cli" --id-format both new-pane --direction right"#),
-            "quest selector must create a fresh cmux pane instead of reusing the HUD pane"
+            function.contains(r#"cmux_surface_has_hud "$cli" "$existing""#)
+                && function
+                    .contains(r#"cmux_send_shell_command "$cli" "$existing" "$selector_cmd""#),
+            "cmux selectors should run inside the existing VibeMUD HUD surface when available"
         );
         assert!(
-            function.contains("extract_cmux_surface_ref"),
-            "quest selector must parse the newly-created cmux surface"
+            function.contains(r#""$cli" --id-format both new-pane --direction right"#)
+                && function.contains("extract_cmux_surface_ref"),
+            "cmux selectors should still create and parse a new surface when no HUD surface exists"
         );
         assert!(
-            function.contains(r#"focus_cmux_surface "$cli" "$surface""#),
-            "quest selector must use the same focus helper as map/stats/settings"
+            function.contains(r#"focus_cmux_surface "$cli" "$existing""#)
+                && function.contains(r#"focus_cmux_surface "$cli" "$surface""#),
+            "cmux selectors must focus either the reused HUD surface or the fallback fresh surface"
         );
         assert!(
-            !function.contains(r#"surface="$existing""#),
-            "quest selector must not send selector commands into the existing HUD process"
+            function.contains("Do not close it"),
+            "stale cmux state pointing at a non-VibeMUD surface must not be closed"
         );
         assert!(
-            !function.contains(r#"[[ -n "$existing" ]] || return 1"#),
-            "quest selector must not require a pre-existing HUD pane"
+            script.contains("printf 'true; bash %s'"),
+            "cmux launchers must run as children of the interactive shell so HUD panes can be reused for menus"
+        );
+    }
+
+    #[test]
+    fn plugin_tmux_selectors_reuse_recorded_hud_pane() {
+        let script_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh");
+        let script = std::fs::read_to_string(&script_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", script_path.display()));
+        let start = script
+            .find("open_tmux_selector_pane()")
+            .expect("shared tmux selector function exists");
+        let tail = &script[start..];
+        let end = tail
+            .find("\nfocus_tmux_pane()")
+            .expect("shared tmux selector function has focus_tmux_pane boundary");
+        let function = &tail[..end];
+
+        assert!(
+            function.contains(r#"pane_exists "$existing" && tmux_pane_has_vibemud "$existing""#),
+            "tmux selectors must verify the recorded pane is a VibeMUD HUD before reusing it"
+        );
+        assert!(
+            function.contains(r#"tmux respawn-pane -k -t "$pane_id" bash -lc "$selector_cmd""#),
+            "tmux selectors should replace the HUD process in the existing pane instead of splitting another pane"
+        );
+        assert!(
+            function.contains("tmux split-window"),
+            "tmux selectors should still create a fallback pane when no reusable HUD pane exists"
         );
     }
 

@@ -167,8 +167,7 @@ resolve_binary() {
   fi
   root="$(repo_root)"
   if [[ -x "${root}/target/debug/${name}" ]]; then
-    printf '%s
-' "${root}/target/debug/${name}"
+    printf '%s\n' "${root}/target/debug/${name}"
     return 0
   fi
   return 1
@@ -671,10 +670,10 @@ cmux_same_surface() {
 cmux_exec_command() {
   local launcher="$1"
   # Prefix with a harmless command. If an interactive shell prompt consumes the
-  # first byte (for example oh-my-zsh update prompt reading "exec" as an answer),
-  # the remaining "rue; exec ..." still reaches the real launcher instead of
-  # becoming the broken "xec ..." command observed in cmux panes.
-  printf 'true; exec %s' "$(shell_quote "$launcher")"
+  # first byte, the remaining command still reaches the real launcher instead of
+  # becoming a broken partial command. Run the launcher as a child of the
+  # interactive shell so Ctrl-C can return the pane to a shell for later menus.
+  printf 'true; bash %s' "$(shell_quote "$launcher")"
 }
 
 write_cmux_panel_launcher() {
@@ -1001,9 +1000,10 @@ open_cmux_panel() {
   return 0
 }
 
-open_cmux_map_selector_pane() {
+open_cmux_selector_surface() {
   is_cmux_session || return 1
 
+  local selector="$1" title="$2"
   local cli home_dir state_file existing launcher selector_cmd output surface
   cli="$(cmux_cli)"
   [[ -n "$cli" ]] || return 1
@@ -1012,14 +1012,42 @@ open_cmux_map_selector_pane() {
   mkdir -p "$home_dir"
   state_file="$(cmux_panel_state_file)"
   existing="$(cat "$state_file" 2>/dev/null || true)"
+
+  case "$selector" in
+    map)
+      launcher="$(cmux_selector_launcher)"
+      write_cmux_selector_launcher "$launcher"
+      ;;
+    stats)
+      launcher="$(cmux_stats_launcher)"
+      write_cmux_stats_launcher "$launcher"
+      ;;
+    settings)
+      launcher="$(cmux_settings_launcher)"
+      write_cmux_settings_launcher "$launcher"
+      ;;
+    quest)
+      launcher="$(cmux_quest_launcher)"
+      write_cmux_quest_launcher "$launcher"
+      ;;
+    *) return 1 ;;
+  esac
+  selector_cmd="$(cmux_exec_command "$launcher")"
+
   if cmux_surface_alive "$cli" "$existing"; then
-    close_cmux_surface_if_vibemud "$cli" "$existing"
+    if cmux_surface_has_hud "$cli" "$existing"; then
+      cmux_send_shell_command "$cli" "$existing" "$selector_cmd" || return 1
+      printf '%s\n' "$existing" > "$state_file"
+      sleep 0.2
+      focus_cmux_surface "$cli" "$existing" || true
+      "$cli" rename-tab --surface "$existing" "$title" >/dev/null 2>&1 || true
+      "$cli" trigger-flash --surface "$existing" >/dev/null 2>&1 || true
+      return 0
+    fi
+    # Stale state may point at a non-VibeMUD surface. Do not close it; just
+    # ignore the stale ref and create a fresh selector surface below.
     rm -f "$state_file"
   fi
-
-  launcher="$(cmux_selector_launcher)"
-  write_cmux_selector_launcher "$launcher"
-  selector_cmd="$(cmux_exec_command "$launcher")"
 
   output="$("$cli" --id-format both new-pane --direction right 2>&1)" || {
     echo "$output" >&2
@@ -1030,7 +1058,7 @@ open_cmux_map_selector_pane() {
     surface="$(printf '%s\n' "$output" | grep -Eo '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}' | tail -1)"
   fi
   if [[ -z "$surface" ]]; then
-    echo "Could not identify the new cmux map selector surface from: $output" >&2
+    echo "Could not identify the new cmux ${selector} selector surface from: $output" >&2
     return 1
   fi
 
@@ -1038,135 +1066,25 @@ open_cmux_map_selector_pane() {
   printf '%s\n' "$surface" > "$state_file"
   sleep 0.2
   focus_cmux_surface "$cli" "$surface" || true
-  "$cli" rename-tab --surface "$surface" "VibeMUD Map" >/dev/null 2>&1 || true
+  "$cli" rename-tab --surface "$surface" "$title" >/dev/null 2>&1 || true
   "$cli" trigger-flash --surface "$surface" >/dev/null 2>&1 || true
   return 0
+}
+
+open_cmux_map_selector_pane() {
+  open_cmux_selector_surface map "VibeMUD Map"
 }
 
 open_cmux_stats_selector_pane() {
-  is_cmux_session || return 1
-
-  local cli home_dir state_file existing launcher selector_cmd output surface
-  cli="$(cmux_cli)"
-  [[ -n "$cli" ]] || return 1
-
-  home_dir="$(vibemud_home_dir)"
-  mkdir -p "$home_dir"
-  state_file="$(cmux_panel_state_file)"
-  existing="$(cat "$state_file" 2>/dev/null || true)"
-  if cmux_surface_alive "$cli" "$existing"; then
-    close_cmux_surface_if_vibemud "$cli" "$existing"
-    rm -f "$state_file"
-  fi
-
-  launcher="$(cmux_stats_launcher)"
-  write_cmux_stats_launcher "$launcher"
-  selector_cmd="$(cmux_exec_command "$launcher")"
-
-  output="$("$cli" --id-format both new-pane --direction right 2>&1)" || {
-    echo "$output" >&2
-    return 1
-  }
-  surface="$(printf '%s\n' "$output" | extract_cmux_surface_ref)"
-  if [[ -z "$surface" ]]; then
-    surface="$(printf '%s\n' "$output" | grep -Eo '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}' | tail -1)"
-  fi
-  if [[ -z "$surface" ]]; then
-    echo "Could not identify the new cmux character selector surface from: $output" >&2
-    return 1
-  fi
-
-  cmux_respawn_or_send "$cli" "$surface" "$selector_cmd" || return 1
-  printf '%s\n' "$surface" > "$state_file"
-  sleep 0.2
-  focus_cmux_surface "$cli" "$surface" || true
-  "$cli" rename-tab --surface "$surface" "VibeMUD Character" >/dev/null 2>&1 || true
-  "$cli" trigger-flash --surface "$surface" >/dev/null 2>&1 || true
-  return 0
+  open_cmux_selector_surface stats "VibeMUD Character"
 }
 
 open_cmux_settings_selector_pane() {
-  is_cmux_session || return 1
-
-  local cli home_dir state_file existing launcher selector_cmd output surface
-  cli="$(cmux_cli)"
-  [[ -n "$cli" ]] || return 1
-
-  home_dir="$(vibemud_home_dir)"
-  mkdir -p "$home_dir"
-  state_file="$(cmux_panel_state_file)"
-  existing="$(cat "$state_file" 2>/dev/null || true)"
-  if cmux_surface_alive "$cli" "$existing"; then
-    close_cmux_surface_if_vibemud "$cli" "$existing"
-    rm -f "$state_file"
-  fi
-
-  launcher="$(cmux_settings_launcher)"
-  write_cmux_settings_launcher "$launcher"
-  selector_cmd="$(cmux_exec_command "$launcher")"
-
-  output="$("$cli" --id-format both new-pane --direction right 2>&1)" || {
-    echo "$output" >&2
-    return 1
-  }
-  surface="$(printf '%s\n' "$output" | extract_cmux_surface_ref)"
-  if [[ -z "$surface" ]]; then
-    surface="$(printf '%s\n' "$output" | grep -Eo '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}' | tail -1)"
-  fi
-  if [[ -z "$surface" ]]; then
-    echo "Could not identify the new cmux settings selector surface from: $output" >&2
-    return 1
-  fi
-
-  cmux_respawn_or_send "$cli" "$surface" "$selector_cmd" || return 1
-  printf '%s\n' "$surface" > "$state_file"
-  sleep 0.2
-  focus_cmux_surface "$cli" "$surface" || true
-  "$cli" rename-tab --surface "$surface" "VibeMUD Settings" >/dev/null 2>&1 || true
-  "$cli" trigger-flash --surface "$surface" >/dev/null 2>&1 || true
-  return 0
+  open_cmux_selector_surface settings "VibeMUD Settings"
 }
 
 open_cmux_quest_selector_pane() {
-  is_cmux_session || return 1
-
-  local cli home_dir state_file existing launcher selector_cmd output surface
-  cli="$(cmux_cli)"
-  [[ -n "$cli" ]] || return 1
-
-  home_dir="$(vibemud_home_dir)"
-  mkdir -p "$home_dir"
-  state_file="$(cmux_panel_state_file)"
-  existing="$(cat "$state_file" 2>/dev/null || true)"
-  if cmux_surface_alive "$cli" "$existing"; then
-    close_cmux_surface_if_vibemud "$cli" "$existing"
-    rm -f "$state_file"
-  fi
-
-  launcher="$(cmux_quest_launcher)"
-  write_cmux_quest_launcher "$launcher"
-  selector_cmd="$(cmux_exec_command "$launcher")"
-
-  output="$("$cli" --id-format both new-pane --direction right 2>&1)" || {
-    echo "$output" >&2
-    return 1
-  }
-  surface="$(printf '%s\n' "$output" | extract_cmux_surface_ref)"
-  if [[ -z "$surface" ]]; then
-    surface="$(printf '%s\n' "$output" | grep -Eo '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}' | tail -1)"
-  fi
-  if [[ -z "$surface" ]]; then
-    echo "Could not identify the new cmux quest selector surface from: $output" >&2
-    return 1
-  fi
-
-  cmux_respawn_or_send "$cli" "$surface" "$selector_cmd" || return 1
-  printf '%s\n' "$surface" > "$state_file"
-  sleep 0.2
-  focus_cmux_surface "$cli" "$surface" || true
-  "$cli" rename-tab --surface "$surface" "VibeMUD Quests" >/dev/null 2>&1 || true
-  "$cli" trigger-flash --surface "$surface" >/dev/null 2>&1 || true
-  return 0
+  open_cmux_selector_surface quest "VibeMUD Quests"
 }
 
 close_cmux_panel() {
@@ -2681,9 +2599,10 @@ run_map_selector() {
   done
 }
 
-open_map_selector_pane() {
+open_tmux_selector_pane() {
   popup_pane_enabled || return 1
   command -v tmux >/dev/null 2>&1 || return 1
+  local selector="$1" label="$2"
   local script_path home_dir state_file existing quoted_path quoted_home quoted_script quoted_return_pane quoted_return_client selector_cmd target_pane return_client pane_id
   local split_target=()
   target_pane="$(current_tmux_pane || true)"
@@ -2697,20 +2616,31 @@ open_map_selector_pane() {
   home_dir="$(vibemud_home_dir)"
   state_file="$(panel_state_file)"
   existing="$(cat "$state_file" 2>/dev/null || true)"
-  kill_tmux_pane_if_vibemud "$existing"
-  rm -f "$state_file"
   quoted_path="$(shell_quote "$PATH")"
   quoted_home="$(shell_quote "$home_dir")"
   quoted_script="$(shell_quote "$script_path")"
   quoted_return_pane="$(shell_quote "$target_pane")"
   quoted_return_client="$(shell_quote "$return_client")"
-  selector_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; export VIBEMUD_CONTEXT_MODE=unsafe; export VIBEMUD_SELECTOR_PANE=1; export VIBEMUD_RETURN_TMUX_PANE=$quoted_return_pane; export VIBEMUD_RETURN_TMUX_CLIENT=$quoted_return_client; bash $quoted_script map-select"
-  pane_id="$(tmux split-window "${split_target[@]}" -h -p 40 -P -F '#{pane_id}' bash -lc "$selector_cmd")" || return 1
+  selector_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; export VIBEMUD_CONTEXT_MODE=unsafe; export VIBEMUD_SELECTOR_PANE=1; export VIBEMUD_RETURN_TMUX_PANE=$quoted_return_pane; export VIBEMUD_RETURN_TMUX_CLIENT=$quoted_return_client; bash $quoted_script ${selector}-select"
+
+  if pane_exists "$existing" && tmux_pane_has_vibemud "$existing"; then
+    pane_id="$existing"
+    tmux respawn-pane -k -t "$pane_id" bash -lc "$selector_cmd" || return 1
+  else
+    kill_tmux_pane_if_vibemud "$existing"
+    rm -f "$state_file"
+    pane_id="$(tmux split-window "${split_target[@]}" -h -p 40 -P -F '#{pane_id}' bash -lc "$selector_cmd")" || return 1
+  fi
+
   printf '%s\n' "$pane_id" > "$state_file"
   tmux select-pane -t "$pane_id" >/dev/null 2>&1 || true
   focus_tmux_pane "$pane_id" "$return_client"
   schedule_tmux_focus "$pane_id" "$return_client"
-  tmux display-message "VibeMUD map selector focused in $pane_id"
+  tmux display-message "VibeMUD ${label} selector focused in $pane_id"
+}
+
+open_map_selector_pane() {
+  open_tmux_selector_pane map map
 }
 
 focus_tmux_pane() {
@@ -2791,35 +2721,7 @@ run_map_menu() {
 }
 
 open_stats_selector_pane() {
-  popup_pane_enabled || return 1
-  command -v tmux >/dev/null 2>&1 || return 1
-  local script_path home_dir state_file existing quoted_path quoted_home quoted_script quoted_return_pane quoted_return_client selector_cmd target_pane return_client pane_id
-  local split_target=()
-  target_pane="$(current_tmux_pane || true)"
-  if [[ -n "$target_pane" ]]; then
-    split_target=(-t "$target_pane")
-  elif [[ -z "${TMUX:-}" ]]; then
-    return 1
-  fi
-  return_client="$(current_tmux_client)"
-  script_path="$(script_dir)/vibemud-claude.sh"
-  home_dir="$(vibemud_home_dir)"
-  state_file="$(panel_state_file)"
-  existing="$(cat "$state_file" 2>/dev/null || true)"
-  kill_tmux_pane_if_vibemud "$existing"
-  rm -f "$state_file"
-  quoted_path="$(shell_quote "$PATH")"
-  quoted_home="$(shell_quote "$home_dir")"
-  quoted_script="$(shell_quote "$script_path")"
-  quoted_return_pane="$(shell_quote "$target_pane")"
-  quoted_return_client="$(shell_quote "$return_client")"
-  selector_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; export VIBEMUD_CONTEXT_MODE=unsafe; export VIBEMUD_SELECTOR_PANE=1; export VIBEMUD_RETURN_TMUX_PANE=$quoted_return_pane; export VIBEMUD_RETURN_TMUX_CLIENT=$quoted_return_client; bash $quoted_script stats-select"
-  pane_id="$(tmux split-window "${split_target[@]}" -h -p 40 -P -F '#{pane_id}' bash -lc "$selector_cmd")" || return 1
-  printf '%s\n' "$pane_id" > "$state_file"
-  tmux select-pane -t "$pane_id" >/dev/null 2>&1 || true
-  focus_tmux_pane "$pane_id" "$return_client"
-  schedule_tmux_focus "$pane_id" "$return_client"
-  tmux display-message "VibeMUD equipment selector focused in $pane_id"
+  open_tmux_selector_pane stats equipment
 }
 
 run_stats_menu() {
@@ -3084,67 +2986,11 @@ run_settings_selector() {
 }
 
 open_settings_selector_pane() {
-  popup_pane_enabled || return 1
-  command -v tmux >/dev/null 2>&1 || return 1
-  local script_path home_dir state_file existing quoted_path quoted_home quoted_script quoted_return_pane quoted_return_client selector_cmd target_pane return_client pane_id
-  local split_target=()
-  target_pane="$(current_tmux_pane || true)"
-  if [[ -n "$target_pane" ]]; then
-    split_target=(-t "$target_pane")
-  elif [[ -z "${TMUX:-}" ]]; then
-    return 1
-  fi
-  return_client="$(current_tmux_client)"
-  script_path="$(script_dir)/vibemud-claude.sh"
-  home_dir="$(vibemud_home_dir)"
-  state_file="$(panel_state_file)"
-  existing="$(cat "$state_file" 2>/dev/null || true)"
-  kill_tmux_pane_if_vibemud "$existing"
-  rm -f "$state_file"
-  quoted_path="$(shell_quote "$PATH")"
-  quoted_home="$(shell_quote "$home_dir")"
-  quoted_script="$(shell_quote "$script_path")"
-  quoted_return_pane="$(shell_quote "$target_pane")"
-  quoted_return_client="$(shell_quote "$return_client")"
-  selector_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; export VIBEMUD_CONTEXT_MODE=unsafe; export VIBEMUD_SELECTOR_PANE=1; export VIBEMUD_RETURN_TMUX_PANE=$quoted_return_pane; export VIBEMUD_RETURN_TMUX_CLIENT=$quoted_return_client; bash $quoted_script settings-select"
-  pane_id="$(tmux split-window "${split_target[@]}" -h -p 40 -P -F '#{pane_id}' bash -lc "$selector_cmd")" || return 1
-  printf '%s\n' "$pane_id" > "$state_file"
-  tmux select-pane -t "$pane_id" >/dev/null 2>&1 || true
-  focus_tmux_pane "$pane_id" "$return_client"
-  schedule_tmux_focus "$pane_id" "$return_client"
-  tmux display-message "VibeMUD settings selector focused in $pane_id"
+  open_tmux_selector_pane settings settings
 }
 
 open_quest_selector_pane() {
-  popup_pane_enabled || return 1
-  command -v tmux >/dev/null 2>&1 || return 1
-  local script_path home_dir state_file existing quoted_path quoted_home quoted_script quoted_return_pane quoted_return_client selector_cmd target_pane return_client pane_id
-  local split_target=()
-  target_pane="$(current_tmux_pane || true)"
-  if [[ -n "$target_pane" ]]; then
-    split_target=(-t "$target_pane")
-  elif [[ -z "${TMUX:-}" ]]; then
-    return 1
-  fi
-  return_client="$(current_tmux_client)"
-  script_path="$(script_dir)/vibemud-claude.sh"
-  home_dir="$(vibemud_home_dir)"
-  state_file="$(panel_state_file)"
-  existing="$(cat "$state_file" 2>/dev/null || true)"
-  kill_tmux_pane_if_vibemud "$existing"
-  rm -f "$state_file"
-  quoted_path="$(shell_quote "$PATH")"
-  quoted_home="$(shell_quote "$home_dir")"
-  quoted_script="$(shell_quote "$script_path")"
-  quoted_return_pane="$(shell_quote "$target_pane")"
-  quoted_return_client="$(shell_quote "$return_client")"
-  selector_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; export VIBEMUD_CONTEXT_MODE=unsafe; export VIBEMUD_SELECTOR_PANE=1; export VIBEMUD_RETURN_TMUX_PANE=$quoted_return_pane; export VIBEMUD_RETURN_TMUX_CLIENT=$quoted_return_client; bash $quoted_script quest-select"
-  pane_id="$(tmux split-window "${split_target[@]}" -h -p 40 -P -F '#{pane_id}' bash -lc "$selector_cmd")" || return 1
-  printf '%s\n' "$pane_id" > "$state_file"
-  tmux select-pane -t "$pane_id" >/dev/null 2>&1 || true
-  focus_tmux_pane "$pane_id" "$return_client"
-  schedule_tmux_focus "$pane_id" "$return_client"
-  tmux display-message "VibeMUD quest selector focused in $pane_id"
+  open_tmux_selector_pane quest quest
 }
 
 run_quest_menu() {
