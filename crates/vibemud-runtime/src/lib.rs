@@ -3224,7 +3224,8 @@ mod tests {
             "mid progression should not grant legendary equipment before final areas"
         );
 
-        let titan_sources = progression_sources(&conn, &["titan-highlands"], &["medusa-temple"]);
+        let titan_sources =
+            progression_sources(&conn, &["titan-steppe", "oracle-ruins"], &["medusa-temple"]);
         assert!(!titan_sources.is_empty());
         let titan_trials = titan_sources.len() * 5_000;
         let titan_epic_rate = simulated_rarity_count(&conn, &titan_sources, 5_000, "영웅") as f64

@@ -3654,7 +3654,7 @@ mod tests {
                      SELECT monster_id FROM area_monsters
                      WHERE area_id IN (
                        'training-field', 'forest-edge', 'old-mine', 'misty-swamp',
-                       'fallen-fortress', 'obsidian-coast', 'titan-highlands'
+                       'fallen-fortress', 'obsidian-coast', 'titan-steppe', 'oracle-ruins'
                      )
                      UNION
                      SELECT monster_id FROM dungeon_monsters
