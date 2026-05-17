@@ -123,6 +123,11 @@ pub struct SetupArgs {
 pub struct IntroArgs {
     #[arg(long, help = "Replay even if the one-time intro was already seen")]
     pub replay: bool,
+    #[arg(
+        long = "if-needed",
+        help = "Play only when the one-time intro has not been seen; stay silent otherwise"
+    )]
+    pub if_needed: bool,
     #[arg(long, help = "Skip animation delays for tests and smoke checks")]
     pub fast: bool,
 }
@@ -2209,10 +2214,9 @@ fn character_age_line(clock_tick: u64, lang: UiLanguage) -> String {
 }
 
 fn character_age_parts(clock_tick: u64) -> (u64, u64, u64) {
-    let base_years = 17;
     let total_hours = clock_tick / 20;
     let total_days = total_hours / 24;
-    let years = base_years + total_days / 360;
+    let years = total_days / 360;
     let days = total_days % 360;
     let hour = total_hours % 24;
     (years, days, hour)
@@ -5421,6 +5425,7 @@ fn run_setup(args: SetupArgs) -> Result<()> {
     if !args.yes && std::io::stdout().is_terminal() && !intro_seen()? {
         run_intro(IntroArgs {
             replay: false,
+            if_needed: false,
             fast: false,
         })?;
     }
@@ -5559,14 +5564,16 @@ const INTRO_DIALOGUE_EN: &[(&str, &str, &str)] = &[
 fn run_intro(args: IntroArgs) -> Result<()> {
     let (_paths, conn) = vibemud_db::open_app()?;
     if !args.replay && intro_seen_with_conn(&conn)? {
-        println!(
-            "{}",
-            label(
-                ui_language(),
-                "오프닝은 이미 재생되었습니다. 다시 보려면 `vibemud intro --replay`를 실행하세요.",
-                "Intro already seen. Run `vibemud intro --replay` to watch it again."
-            )
-        );
+        if !args.if_needed {
+            println!(
+                "{}",
+                label(
+                    ui_language(),
+                    "오프닝은 이미 재생되었습니다. 다시 보려면 `vibemud intro --replay`를 실행하세요.",
+                    "Intro already seen. Run `vibemud intro --replay` to watch it again."
+                )
+            );
+        }
         return Ok(());
     }
 
@@ -6409,10 +6416,10 @@ fn reset_game(yes: bool) -> Result<()> {
         "{}",
         integration_hint(
             lang,
-            "게임 리셋 완료: 새 모험을 시작할 수 있습니다. mudctl hunt start --area forest-edge --auto-start",
-            "Game reset complete: start a new run with mudctl hunt start --area forest-edge --auto-start",
-            "게임 리셋 완료: 새 모험을 시작할 수 있습니다. /vibemud:mud a",
-            "Game reset complete: start a new run with /vibemud:mud a",
+            "게임 리셋 완료: 다음 HUD 시작 시 오프닝을 다시 보여준 뒤 새 모험을 시작합니다. mudctl hunt start --area forest-edge --auto-start",
+            "Game reset complete: the next HUD start will replay the intro before the new run. mudctl hunt start --area forest-edge --auto-start",
+            "게임 리셋 완료: 다음 /vibemud:mud start 에서 오프닝을 다시 보여준 뒤 새 모험을 시작합니다.",
+            "Game reset complete: the next /vibemud:mud start will replay the intro before the new run.",
         )
     );
     println!(
@@ -6572,6 +6579,18 @@ mod tests {
         assert!(INTRO_DIALOGUE_KO.len() <= 6);
         assert_eq!(INTRO_NARRATION_KO.len(), INTRO_NARRATION_EN.len());
         assert_eq!(INTRO_DIALOGUE_KO.len(), INTRO_DIALOGUE_EN.len());
+    }
+
+    #[test]
+    fn intro_if_needed_flag_parses_for_hud_launchers() {
+        let cli = VibeMudCli::try_parse_from(["vibemud", "intro", "--if-needed"]).unwrap();
+        match cli.command {
+            VibeMudCommand::Intro(args) => {
+                assert!(args.if_needed);
+                assert!(!args.replay);
+            }
+            other => panic!("expected intro command, got {other:?}"),
+        }
     }
 
     #[test]
@@ -6754,6 +6773,10 @@ mod tests {
         assert!(
             !script.contains(r#"tmux kill-pane -t "$existing""#),
             "tmux selectors must not blindly kill stale recorded panes"
+        );
+        assert!(
+            script.contains("intro --if-needed || true"),
+            "HUD panel launchers must play the one-time intro after a fresh install or reset before entering the live HUD"
         );
     }
 
@@ -7076,7 +7099,7 @@ mod tests {
         let header = render_normal_header(&snapshot, &dto, inner, &border, UiLanguage::Ko);
         let joined = header.join("\n");
         assert!(joined.contains("VibeMUD 상태"));
-        assert!(joined.contains("나이 17세 0일 00시"));
+        assert!(joined.contains("나이 0세 0일 00시"));
         assert!(joined.contains("캐릭터"));
         assert!(joined.contains("위치"));
         assert!(joined.contains("HP"));
@@ -7107,8 +7130,8 @@ mod tests {
         let header = render_normal_header(&snapshot, &dto, inner, &border, UiLanguage::Ko);
         let joined = header.join("\n");
 
-        assert!(joined.contains("나이 17세 0일 01시"));
-        assert!(!joined.contains("나이 17세 3일 00시"));
+        assert!(joined.contains("나이 0세 0일 01시"));
+        assert!(!joined.contains("나이 0세 3일 00시"));
         std::env::remove_var("NO_COLOR");
     }
 
@@ -7127,10 +7150,11 @@ mod tests {
 
     #[test]
     fn character_age_advances_one_hour_per_twenty_ticks() {
-        assert_eq!(character_age_parts(0), (17, 0, 0));
-        assert_eq!(character_age_parts(19), (17, 0, 0));
-        assert_eq!(character_age_parts(20), (17, 0, 1));
-        assert_eq!(character_age_parts(20 * 24), (17, 1, 0));
+        assert_eq!(character_age_parts(0), (0, 0, 0));
+        assert_eq!(character_age_parts(19), (0, 0, 0));
+        assert_eq!(character_age_parts(20), (0, 0, 1));
+        assert_eq!(character_age_parts(20 * 24), (0, 1, 0));
+        assert_eq!(character_age_parts(20 * 24 * 360), (1, 0, 0));
     }
 
     #[test]

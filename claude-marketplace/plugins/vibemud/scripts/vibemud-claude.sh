@@ -235,7 +235,7 @@ reset_game_progress() {
     close_ghostty_panel
     stop_background_helpers
     stop_terminal_broadcast
-    ack "게임 리셋 완료 · /mud a 로 새로 시작"
+    ack "게임 리셋 완료 · /mud start 시 오프닝 후 HUD"
     return 0
   fi
   run_mudctl hunt stop >/dev/null 2>&1 || true
@@ -596,7 +596,7 @@ start_terminal_broadcast() {
   vibemud_bin="$(resolve_binary vibemud)" || return 1
   [[ -n "$vibemud_bin" ]] || return 1
   quoted_vibemud="$(shell_quote "$vibemud_bin")"
-  panel_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; export VIBEMUD_PANEL_HEIGHT=${rows}; export VIBEMUD_PANEL_WIDTH=${cols}; printf '\033]2;VibeMUD HUD\033\\' > '$tty_path'; echo 'Starting VibeMUD HUD...' > '$tty_path'; exec $quoted_vibemud hud --panel --refresh 1 --log-lines ${lines} > '$tty_path' 2>&1"
+  panel_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; export VIBEMUD_PANEL_HEIGHT=${rows}; export VIBEMUD_PANEL_WIDTH=${cols}; printf '\033]2;VibeMUD HUD\033\\' > '$tty_path'; echo 'Starting VibeMUD HUD...' > '$tty_path'; $quoted_vibemud intro --if-needed > '$tty_path' 2>&1 || true; exec $quoted_vibemud hud --panel --refresh 1 --log-lines ${lines} > '$tty_path' 2>&1"
   nohup bash -lc "$panel_cmd" >/dev/null 2>&1 &
   printf '%s\n' "$!" > "$pid_file"
   echo "VibeMUD terminal HUD broadcast started on ${tty_path} (pid $!)."
@@ -613,6 +613,7 @@ run_terminal_broadcast() {
   echo "Run /vibemud:mud stop later to stop auto-hunt/runtime."
   echo
   sleep 1
+  run_vibemud intro --if-needed || true
   run_vibemud hud --panel --refresh 1 --log-lines "$(message_printline)"
 }
 
@@ -694,6 +695,7 @@ export PATH=$quoted_path
 export VIBEMUD_HOME=$quoted_home
 printf '\033]2;VibeMUD HUD\033\\'
 echo 'Starting VibeMUD HUD...'
+$quoted_vibemud intro --if-needed || true
 exec $quoted_vibemud hud --panel --refresh 1 --log-lines $lines
 LAUNCHER
   chmod +x "$launcher"
@@ -717,6 +719,7 @@ export PATH=$quoted_path
 export VIBEMUD_HOME=$quoted_home
 printf '\033]2;VibeMUD HUD\033\\'
 echo 'Starting VibeMUD HUD...'
+$quoted_vibemud intro --if-needed || true
 exec $quoted_vibemud hud --panel --refresh 1 --log-lines $lines
 LAUNCHER
   chmod +x "$launcher"
@@ -1519,7 +1522,7 @@ open_tmux_panel() {
   [[ -n "$vibemud_bin" ]] || return 1
   quoted_vibemud="$(shell_quote "$vibemud_bin")"
   lines="$(message_printline)"
-  panel_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; printf '\033]2;VibeMUD HUD\033\\'; echo 'Starting VibeMUD HUD...'; exec $quoted_vibemud hud --panel --refresh 1 --log-lines ${lines}"
+  panel_cmd="export PATH=$quoted_path; export VIBEMUD_HOME=$quoted_home; printf '\033]2;VibeMUD HUD\033\\'; echo 'Starting VibeMUD HUD...'; $quoted_vibemud intro --if-needed || true; exec $quoted_vibemud hud --panel --refresh 1 --log-lines ${lines}"
   pane_id="$(tmux split-window "${split_target[@]}" -h -p 40 -d -P -F '#{pane_id}' "$panel_cmd")"
   printf '%s\n' "$pane_id" > "$state_file"
   tmux display-message "VibeMUD HUD panel opened in $pane_id (right 40%)"

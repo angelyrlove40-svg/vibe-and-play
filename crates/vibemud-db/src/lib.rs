@@ -3818,6 +3818,8 @@ prefer_multicall_binary = true
         player.mode = "auto_hunt".to_string();
         upsert_player(&conn, &player).unwrap();
         set_setting(&conn, "ui.view", "stats").unwrap();
+        set_setting(&conn, "onboarding.intro_seen", "true").unwrap();
+        set_setting(&conn, RUNTIME_CLOCK_TICK_KEY, "480").unwrap();
         conn.execute(
             "INSERT INTO inventory_items(id, item_id, item_type, name, rarity, quantity, acquired_at)
              VALUES ('test-loot', 'test-loot', 'material', 'Test Loot', 'Common', 3, ?1)",
@@ -3830,7 +3832,11 @@ prefer_multicall_binary = true
         assert_eq!(snapshot.player.level, 1);
         assert_eq!(snapshot.player.gold, 100);
         assert_eq!(snapshot.player.mode, "idle");
+        assert_eq!(snapshot.clock_tick, 0);
         assert!(setting_value(&conn, "ui.view").unwrap().is_none());
+        assert!(setting_value(&conn, "onboarding.intro_seen")
+            .unwrap()
+            .is_none());
         let inventory_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM inventory_items", [], |row| row.get(0))
             .unwrap();
