@@ -41,8 +41,19 @@ Keep the public quick start centered on:
 - Keep the main Claude Code pane usable; prefer side panes/splits for HUDs and selectors.
 - Pane preference: cmux, then tmux, then macOS Ghostty, then safe/plain fallback.
 - `start` and `panel` should open or reuse a right-side HUD pane where supported.
-- Selector commands (`c`, `i`, `m`, `q`, `set`) may focus an auxiliary pane/split, then return to the normal HUD on close.
+- Selector commands (`c`, `i`, `m`, `q`, `set`) should first reuse a verified existing VibeMUD HUD pane/surface/split and only create a fallback pane when no reusable HUD exists.
+- Never close, respawn, or send selector commands into stale/unverified user panes. Verify VibeMUD content before pane reuse or cleanup.
+- Selector close/cancel should return the same pane to the normal HUD where supported, then return focus to the Claude Code pane when a return target is known.
 - `end`/`stop` should stop the runtime and close recorded HUD panes where possible.
+- Reset should clear progress and intro-seen state so the next start can replay onboarding; fresh/reset characters start at age 0.
+
+## Game balance contract
+
+- Every monster reachable from `area_monsters` or `dungeon_monsters` must have a matching `monster_equipment_drops` row for its `monster_grade`.
+- Every equipment drop rule must resolve to seeded candidates across all eight equipment slots.
+- Rarity progression should remain gradual: early common/uncommon, deep-delves rare, cursed/atlas epic introduction, titan epic stabilization, olympus/titan-vault legendary visibility.
+- Legendary equipment should stay out of pre-final field/dungeon progression unless a deliberate balance change updates tests and documentation.
+- Keep DB seed coverage tests and runtime deterministic drop simulations aligned with any new area, dungeon, monster, rarity, or tier changes.
 
 ## Repository surface map
 
@@ -82,6 +93,7 @@ For CLI/plugin changes, run the smallest relevant checks and report results:
 ```bash
 cargo fmt --check
 cargo test -p vibemud-db
+cargo test -p vibemud-runtime
 cargo test -p vibemud-cli
 python3 -m py_compile claude-marketplace/plugins/vibemud/scripts/vibemud-context-hook.py
 bash -n scripts/install.sh scripts/install-claude-plugin.sh claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh

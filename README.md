@@ -73,6 +73,24 @@ Claude Code를 재시작한 뒤, 아래 가이드만 기본 사용법으로 안�
 
 플러그인 hook은 VibeMUD slash command를 Claude 본문 프롬프트로 넘기기 전에 처리합니다. 명시적으로 verbose/live 출력을 요청하지 않으면 안전한 확인 메시지만 반환합니다.
 
+### HUD / 메뉴 pane 동작
+
+- `start`/`panel`은 가능한 경우 Claude Code 옆에 VibeMUD HUD pane을 열거나 이미 열린 HUD를 재사용합니다.
+- `c`, `i`, `m`, `q`, `set` 같은 선택형 메뉴는 검증된 기존 VibeMUD HUD pane/surface가 있으면 그 안에서 메뉴로 전환합니다. HUD가 없을 때만 fallback으로 새 pane을 만듭니다.
+- `set`의 초기화 후에는 다음 시작 시 오프닝/초기 설명을 다시 볼 수 있고, 캐릭터 진행은 0세부터 시작됩니다.
+
+## 게임 진행 / 장비 드롭
+
+장비 드롭은 지역·던전 난이도에 맞춰 단계적으로 올라가도록 구성합니다.
+
+- 초반 훈련/숲/고블린 구간: `일반`·`고급` 중심으로 기본 장비를 맞추는 구간
+- 깊은 굴길/수정 동굴: `희귀` 장비가 다음 난이도 진입 목표가 되는 구간
+- 저주받은 전선/아틀라스 해안: `영웅` 장비가 낮은 확률로 등장하기 시작하는 구간
+- 티탄 고원/메두사 신전: `영웅` 장비를 안정화하는 구간
+- 올림포스 전선/티탄 금고: `전설` 장비가 드물지만 실제로 노출되는 최종 구간
+
+모든 지역/던전 몬스터는 장비 드롭 규칙을 가져야 하며, 드롭 규칙은 전체 장비 슬롯 후보로 연결되어야 합니다. 이 계약은 DB seed 테스트와 런타임 드롭 시뮬레이션 테스트로 잠급니다.
+
 ## 배포/검증 상태
 
 2026-05-18 기준 npm 공개 배포는 완료된 상태입니다. 사용자 설치 안내는 `latest` 또는 `0.1.27+` 기준으로만 유지합니다.
@@ -90,9 +108,9 @@ Claude Code를 재시작한 뒤, 아래 가이드만 기본 사용법으로 안�
 | 대상 | 현재 공개 상태 | 메모 |
 | --- | --- | --- |
 | Claude Code plugin | ✅ 지원 | `/vibemud:mud ...` slash-command + HUD pane 경로 |
-| tmux | ✅ 검증 완료 | Claude Code 옆 오른쪽 HUD pane smoke 완료 |
-| cmux | ✅ 검증 완료 | Claude Code에서 오른쪽 cmux HUD pane smoke 완료 |
-| macOS Ghostty | ✅ 검증 완료 | Ghostty native split/HUD smoke 완료 |
+| tmux | ✅ 검증 완료 | Claude Code 옆 오른쪽 HUD pane smoke 완료. 메뉴는 검증된 기존 HUD pane 우선 재사용 |
+| cmux | ✅ 검증 완료 | Claude Code에서 오른쪽 cmux HUD pane smoke 완료. 메뉴는 검증된 기존 HUD surface 우선 재사용 |
+| macOS Ghostty | ✅ 검증 완료 | Ghostty native split/HUD smoke 완료. selector는 기존 HUD split 우선 사용 |
 | npm package | ✅ 배포 완료 | npm `latest`는 2026-05-18 확인 기준 `vibemud@0.1.27`; darwin/linux/win32 x64·arm64 optional native packages publish 완료 |
 | Plain terminal fallback | 보조 경로 | Claude Code plugin이 없을 때의 CLI 보조 경로이며, README의 주 사용 가이드는 아님 |
 | Codex `$mud` / `vibemud session codex` | ❌ 현재 미지원 | 실제 Codex 동작 실패. repo-local skill/hook 문서는 향후 재작업용이며 공개 지원 경로가 아님 |
@@ -137,6 +155,7 @@ CLI 또는 plugin 변경 후 기본 확인:
 ```bash
 cargo fmt --check
 cargo test -p vibemud-db
+cargo test -p vibemud-runtime
 cargo test -p vibemud-cli
 python3 -m py_compile claude-marketplace/plugins/vibemud/scripts/vibemud-context-hook.py
 bash -n scripts/install.sh scripts/install-claude-plugin.sh claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh
