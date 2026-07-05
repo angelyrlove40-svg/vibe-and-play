@@ -116,7 +116,32 @@ Claude Code를 재시작한 뒤, 아래 가이드만 기본 사용법으로 안�
 | Codex `$mud` / `vibemud session codex` | ❌ 현재 미지원 | 실제 Codex 동작 실패. repo-local skill/hook 문서는 향후 재작업용이며 공개 지원 경로가 아님 |
 | iTerm2 | ❌ 현재 미지원 | native iTerm 자동화 실패/미구현. 지원 경로로 안내하지 않음 |
 | VS Code integrated terminal | 문서화된 gap | native split claim 없음 |
-| Windows PowerShell / Windows Terminal | 문서화된 gap | Windows smoke 전 verified support claim 금지 |
+| Windows 네이티브 CLI (Windows Terminal) | 🧪 구현됨 · smoke 미검증 | npm win32 native package + `vibemud session windows-terminal`(wt.exe split) 코드 존재. 실제 Windows smoke 전에는 verified 표기 금지 |
+| Windows 네이티브 Claude Code plugin | 🧪 구현됨 · smoke 미검증 | Node context hook + PowerShell dispatcher(`vibemud-claude.ps1`) 경로 구현. Node.js(>=18) 필요. 실제 Windows smoke 전에는 verified 표기 금지 |
+
+### Windows에서 실행 (구현됨 · smoke 미검증)
+
+Windows 지원 코드는 저장소에 포함되어 있지만 2026-07-06 기준 실제 Windows 하드웨어 smoke 검증 전입니다. 문제가 있으면 GitHub 이슈로 알려주세요.
+
+가장 안정적인 경로는 여전히 **WSL2 + tmux**(검증 완료된 tmux 경로 그대로)입니다.
+
+네이티브 Windows CLI (Claude 통합 없이):
+
+```powershell
+npm install -g vibemud        # win32 x64/arm64 native package 포함
+vibemud init
+vibemud session windows-terminal   # wt.exe 탭: 왼쪽 CLI + 오른쪽 HUD pane
+```
+
+네이티브 Windows + Claude Code plugin (Node.js >=18 필요):
+
+```powershell
+# 소스 체크아웃에서
+scripts/install.ps1 -For claude -Scope local
+```
+
+- HUD pane은 Windows Terminal(wt.exe) split로 열립니다.
+- Git Bash가 설치되어 있으면 `c`/`i`/`m`/`q`/`set` 선택창도 pane으로 열립니다. 없으면 HUD 뷰 전환 + `/vibemud:mud a <지역/던전>` 같은 직접 명령으로 조작합니다.
 
 ## 기술 스택
 
@@ -144,7 +169,8 @@ Claude Code를 재시작한 뒤, 아래 가이드만 기본 사용법으로 안�
 
 - **Codex는 현재 미지원입니다.** `$mud`, Codex hook, `vibemud session codex`를 README 사용법으로 안내하지 않습니다.
 - **iTerm2는 현재 미지원입니다.** native iTerm 자동화는 동작 보장을 하지 않습니다.
-- Windows/VS Code integrated terminal은 아직 verified support claim 대상이 아닙니다.
+- VS Code integrated terminal은 아직 verified support claim 대상이 아닙니다.
+- Windows 네이티브 경로(CLI/plugin)는 구현되어 있으나 smoke 검증 전이므로 verified support로 표기하지 않습니다.
 
 지원으로 다시 올리려면 install/init/statusline/start/view/cleanup smoke evidence를 PR 또는 GitHub 이슈에 남긴 뒤 README 표기를 바꿔야 합니다.
 
@@ -158,8 +184,11 @@ cargo test -p vibemud-db
 cargo test -p vibemud-runtime
 cargo test -p vibemud-cli
 python3 -m py_compile claude-marketplace/plugins/vibemud/scripts/vibemud-context-hook.py
+node --check claude-marketplace/plugins/vibemud/scripts/vibemud-context-hook.js
 bash -n scripts/install.sh scripts/install-claude-plugin.sh claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh
 ```
+
+PowerShell 스크립트(`scripts/*.ps1`, `claude-marketplace/plugins/vibemud/scripts/vibemud-claude.ps1`) 변경 시에는 `pwsh`가 있으면 PowerShell parser로 문법 검증을 함께 실행합니다.
 
 npm package 변경 후:
 

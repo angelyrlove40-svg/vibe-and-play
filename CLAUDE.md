@@ -6,6 +6,7 @@ VibeMUD is a Rust-based local idle MUD/RPG that runs beside Claude Code as a sid
 
 - Primary supported integration: Claude Code plugin slash commands: `/vibemud:mud ...` and `/mud ...`.
 - Verified pane targets: tmux, cmux, and macOS Ghostty.
+- Implemented but not smoke-verified: native Windows CLI (`vibemud session windows-terminal`, wt.exe split) and the native Windows Claude plugin path (Node context hook `vibemud-context-hook.js` + PowerShell dispatcher `vibemud-claude.ps1`, requires Node.js >=18). Do not promote these to verified support without real Windows smoke evidence.
 - Unsupported unless fresh smoke evidence and maintainer approval exist: Codex `$mud`, Codex hook installers/session setup, iTerm2 native automation, and `~mud` routing.
 - Source/package version in this repo is `0.1.27`; npm `latest` checked on 2026-05-18 is `vibemud@0.1.27`.
 
@@ -64,7 +65,7 @@ Public tracked source should stay minimal:
 - Claude plugin/marketplace source: `.claude-plugin/`, `claude-marketplace/`.
 - npm package source: `npm/`.
 - Release/OSS automation: `.github/`.
-- Supported installers only: `scripts/install.sh`, `scripts/install.ps1`, `scripts/install-claude-plugin.sh`, `scripts/uninstall-claude-plugin.sh`.
+- Supported installers only: `scripts/install.sh`, `scripts/install.ps1`, `scripts/install-claude-plugin.sh`, `scripts/install-claude-plugin.ps1`, `scripts/uninstall-claude-plugin.sh`.
 - README demo assets: `assets/`.
 
 Local-only or generated folders/files are intentionally ignored and should not be added to Git:
@@ -96,8 +97,11 @@ cargo test -p vibemud-db
 cargo test -p vibemud-runtime
 cargo test -p vibemud-cli
 python3 -m py_compile claude-marketplace/plugins/vibemud/scripts/vibemud-context-hook.py
+node --check claude-marketplace/plugins/vibemud/scripts/vibemud-context-hook.js
 bash -n scripts/install.sh scripts/install-claude-plugin.sh claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh
 ```
+
+When PowerShell files change (`scripts/install.ps1`, `scripts/install-claude-plugin.ps1`, `claude-marketplace/plugins/vibemud/scripts/vibemud-claude.ps1`) and `pwsh` is available, also run a PowerShell parser syntax check on each changed `.ps1` file.
 
 For npm/package changes, also run:
 

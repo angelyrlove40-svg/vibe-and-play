@@ -7043,6 +7043,86 @@ mod tests {
     }
 
     #[test]
+    fn plugin_windows_dispatcher_covers_hook_command_surface() {
+        let plugin_scripts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude-marketplace/plugins/vibemud/scripts");
+        let dispatcher = std::fs::read_to_string(plugin_scripts.join("vibemud-claude.ps1"))
+            .expect("Windows dispatcher vibemud-claude.ps1 must exist next to vibemud-claude.sh");
+
+        for token in [
+            "'start'",
+            "'end'",
+            "'help'",
+            "'set'",
+            "'panel'",
+            "'reset'",
+            "'inventory'",
+            "'quest'",
+        ] {
+            assert!(
+                dispatcher.contains(token),
+                "Windows dispatcher must keep the {token} command surface"
+            );
+        }
+        for ack in [
+            "사냥 시작 · HUD 열림",
+            "정지 완료",
+            "장비창: 열림",
+            "지도: HUD · 선택은 /mud a <지역/던전>",
+            "게임 리셋 완료 · /mud start 시 오프닝 후 HUD",
+            "차단: watch (panel 권장)",
+        ] {
+            assert!(
+                dispatcher.contains(ack),
+                "Windows dispatcher acknowledgements must stay aligned with vibemud-claude.sh: {ack}"
+            );
+        }
+        assert!(
+            dispatcher.contains("split-pane") && dispatcher.contains("VibeMUD HUD"),
+            "Windows dispatcher must open the HUD as a Windows Terminal split"
+        );
+        assert!(
+            dispatcher.contains("Test-HudProcess"),
+            "Windows dispatcher must reuse a verified existing HUD before creating panes"
+        );
+        assert!(
+            dispatcher.contains("stats-select") && dispatcher.contains("map-select"),
+            "Windows selectors must reuse the shared bash selector entrypoints via Git Bash when available"
+        );
+    }
+
+    #[test]
+    fn plugin_context_hook_routes_dispatchers_per_platform() {
+        let plugin_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude-marketplace/plugins/vibemud");
+        let hook = std::fs::read_to_string(plugin_root.join("scripts/vibemud-context-hook.js"))
+            .expect("Node context hook must exist for cross-platform hook execution");
+        let hooks_json = std::fs::read_to_string(plugin_root.join("hooks/hooks.json"))
+            .expect("hooks.json is readable");
+
+        assert!(
+            hooks_json.contains("node \\\"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\\\"")
+                || hooks_json
+                    .contains("node \"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\""),
+            "hooks.json must invoke the Node hook with an explicit interpreter (shebang-only .py does not run on native Windows)"
+        );
+        assert!(
+            hook.contains("process.platform === 'win32'")
+                && hook.contains("vibemud-claude.ps1")
+                && hook.contains("vibemud-claude.sh"),
+            "context hook must route to the PowerShell dispatcher on Windows and bash dispatcher on POSIX"
+        );
+        assert!(
+            hook.contains("VIBEMUD_CONTEXT_MODE") && hook.contains("'hook'"),
+            "context hook must force hook context mode for dispatcher acknowledgements"
+        );
+        assert!(
+            hook.contains("decision: 'block'"),
+            "context hook must block prompt expansion so game output stays out of the coding context"
+        );
+    }
+
+    #[test]
     fn normalizes_korean_top_level_shortcuts() {
         assert_eq!(
             normalize_mudctl_argv(vec!["mudctl".into(), "캐릭터".into()]),

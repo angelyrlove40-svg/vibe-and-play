@@ -105,10 +105,8 @@ Invoke-FirstTimeSetup
 
 if ($For -eq 'claude' -or $For -eq 'all') {
   Write-Host ''
-  Write-Host 'Claude Code plugin note:'
-  Write-Host '  This PowerShell installer provides native Windows CLI/session shims only.'
-  Write-Host '  Native Windows Claude plugin install is not claimed until a PowerShell/Node dispatcher is implemented.'
-  Write-Host '  For Claude Code today, install the VibeMUD CLI first and use VIBEMUD_BIN_DIR/PATH from a supported Claude plugin environment.'
+  Write-Host '==> Installing Claude Code plugin (Windows native path; not yet smoke-verified)'
+  & (Join-Path $PSScriptRoot 'install-claude-plugin.ps1') -Scope $Scope -SkipBuild
   Write-Claude-QuickStart
 }
 
