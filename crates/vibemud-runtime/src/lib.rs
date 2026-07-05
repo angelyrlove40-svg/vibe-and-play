@@ -3155,24 +3155,8 @@ mod tests {
         vibemud_db::init_app().unwrap();
         let (_paths, conn) = vibemud_db::open_app().unwrap();
 
-        let early_sources: Vec<(String, String)> = conn
-            .prepare(
-                "SELECT DISTINCT m.id, m.monster_grade
-                 FROM monsters m
-                 WHERE m.id IN (
-                   SELECT monster_id FROM area_monsters
-                   WHERE area_id IN ('training-field', 'forest-edge')
-                   UNION
-                   SELECT monster_id FROM dungeon_monsters
-                   WHERE dungeon_id = 'goblin-den'
-                 )
-                 ORDER BY m.id",
-            )
-            .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
+        let early_sources =
+            progression_sources(&conn, &["training-field", "forest-edge"], &["goblin-den"]);
         assert!(!early_sources.is_empty());
 
         let early_high_rarity_drops = early_sources
@@ -3189,24 +3173,7 @@ mod tests {
             "initial progression simulation must not directly grant heroic+ equipment"
         );
 
-        let next_sources: Vec<(String, String)> = conn
-            .prepare(
-                "SELECT DISTINCT m.id, m.monster_grade
-                 FROM monsters m
-                 WHERE m.id IN (
-                   SELECT monster_id FROM area_monsters
-                   WHERE area_id = 'old-mine'
-                   UNION
-                   SELECT monster_id FROM dungeon_monsters
-                   WHERE dungeon_id = 'crystal-cave'
-                 )
-                 ORDER BY m.id",
-            )
-            .unwrap()
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-            .unwrap()
-            .collect::<rusqlite::Result<_>>()
-            .unwrap();
+        let next_sources = progression_sources(&conn, &["old-mine"], &["crystal-cave"]);
         assert!(!next_sources.is_empty());
 
         let trials = next_sources.len() * 5_000;
@@ -3237,6 +3204,111 @@ mod tests {
             "stage top-tier rare set should be available across equipment slots"
         );
         assert_eq!(dungeon_reward("crystal-cave").3, "Rare");
+
+        let mid_sources = progression_sources(
+            &conn,
+            &["misty-swamp", "fallen-fortress", "obsidian-coast"],
+            &["lich-tomb", "cyclops-forge"],
+        );
+        assert!(!mid_sources.is_empty());
+        let mid_trials = mid_sources.len() * 5_000;
+        let mid_epic_drops = simulated_rarity_count(&conn, &mid_sources, 5_000, "영웅");
+        let mid_epic_rate = mid_epic_drops as f64 / mid_trials as f64;
+        assert!(
+            (0.006..=0.025).contains(&mid_epic_rate),
+            "mid progression should introduce epic gear without flooding it, got {mid_epic_rate:.4}"
+        );
+        assert_eq!(
+            simulated_rarity_count(&conn, &mid_sources, 5_000, "전설"),
+            0,
+            "mid progression should not grant legendary equipment before final areas"
+        );
+
+        let titan_sources =
+            progression_sources(&conn, &["titan-steppe", "oracle-ruins"], &["medusa-temple"]);
+        assert!(!titan_sources.is_empty());
+        let titan_trials = titan_sources.len() * 5_000;
+        let titan_epic_rate = simulated_rarity_count(&conn, &titan_sources, 5_000, "영웅") as f64
+            / titan_trials as f64;
+        assert!(
+            (0.015..=0.045).contains(&titan_epic_rate),
+            "titan progression should make epic gear stable before legendary, got {titan_epic_rate:.4}"
+        );
+        assert_eq!(
+            simulated_rarity_count(&conn, &titan_sources, 5_000, "전설"),
+            0,
+            "legendary equipment should remain locked until olympus/titan-vault"
+        );
+
+        let final_sources =
+            progression_sources(&conn, &["styx-marsh", "olympus-gate"], &["titan-vault"]);
+        assert!(!final_sources.is_empty());
+        let final_trials = final_sources.len() * 5_000;
+        let final_legendary_rate = simulated_rarity_count(&conn, &final_sources, 5_000, "전설")
+            as f64
+            / final_trials as f64;
+        assert!(
+            (0.006..=0.018).contains(&final_legendary_rate),
+            "final progression should make legendary gear visible but rare, got {final_legendary_rate:.4}"
+        );
+    }
+
+    fn progression_sources(
+        conn: &rusqlite::Connection,
+        area_ids: &[&str],
+        dungeon_ids: &[&str],
+    ) -> Vec<(String, String)> {
+        let area_list = sql_literal_list(area_ids);
+        let dungeon_list = sql_literal_list(dungeon_ids);
+        let sql = format!(
+            "SELECT DISTINCT m.id, m.monster_grade
+             FROM monsters m
+             WHERE m.id IN (
+               SELECT monster_id FROM area_monsters WHERE area_id IN ({area_list})
+               UNION
+               SELECT monster_id FROM dungeon_monsters WHERE dungeon_id IN ({dungeon_list})
+             )
+             ORDER BY m.id"
+        );
+        conn.prepare(&sql)
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    }
+
+    fn sql_literal_list(values: &[&str]) -> String {
+        assert!(!values.is_empty());
+        values
+            .iter()
+            .map(|value| {
+                assert!(
+                    value
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || ch == '-'),
+                    "test SQL literals must stay simple identifiers"
+                );
+                format!("'{value}'")
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    fn simulated_rarity_count(
+        conn: &rusqlite::Connection,
+        sources: &[(String, String)],
+        seeds: u64,
+        target_rarity: &str,
+    ) -> usize {
+        sources
+            .iter()
+            .flat_map(|(monster_id, monster_grade)| {
+                (0..seeds)
+                    .filter_map(|seed| simulated_drop_rarity(conn, monster_id, monster_grade, seed))
+            })
+            .filter(|rarity| rarity == target_rarity)
+            .count()
     }
 
     fn simulated_drop_rarity(

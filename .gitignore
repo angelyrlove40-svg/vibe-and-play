@@ -29,6 +29,9 @@
 !/.claude-plugin/**
 !/claude-marketplace/**
 
+# Keep local agent/orchestration state out even under allowlisted trees
+claude-marketplace/**/.omc/
+
 # npm package source and platform package manifests
 !/npm/**
 
@@ -39,6 +42,7 @@
 !/scripts/install.sh
 !/scripts/install.ps1
 !/scripts/install-claude-plugin.sh
+!/scripts/install-claude-plugin.ps1
 !/scripts/uninstall-claude-plugin.sh
 
 # Always keep generated/local/runtime material out

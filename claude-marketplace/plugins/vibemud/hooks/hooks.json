@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.py"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\""
           }
         ]
       }
@@ -17,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.py"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\""
           }
         ]
       }
@@ -28,7 +28,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.py"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\""
           }
         ]
       }
@@ -39,7 +39,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.py"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\""
           }
         ]
       }
@@ -50,7 +50,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.py"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\""
           }
         ]
       }

@@ -1504,43 +1504,66 @@ fn seed_enhancement_modifiers(conn: &Connection) -> Result<()> {
 }
 
 fn seed_monster_equipment_drops(conn: &Connection) -> Result<()> {
-    conn.execute(
-        "DELETE FROM monster_equipment_drops
-         WHERE monster_id IN (
-            'training-scarab', 'target-golem', 'twig-imp', 'moss-wolf', 'goblin-scout',
-            'goblin-brute', 'mine-bat', 'ore-crawler', 'crystal-wisp', 'crystal-gazer'
-         )",
-        [],
-    )?;
     let rows = [
-        // Opening area: common/uncommon focused, with no direct epic+ drops.
-        ("training-scarab", "normal", "일반", 0.024_f64, 760, 1, 1),
-        ("training-scarab", "normal", "고급", 0.008_f64, 240, 1, 1),
-        ("training-scarab", "normal", "희귀", 0.0008_f64, 25, 1, 1),
-        ("target-golem", "normal", "일반", 0.026_f64, 740, 1, 1),
-        ("target-golem", "normal", "고급", 0.010_f64, 260, 1, 1),
-        ("target-golem", "normal", "희귀", 0.0010_f64, 30, 1, 1),
-        // Greenwood / first dungeon: rare is the stage-top chase tier.
+        // Training: learn equipment loops from common gear; uncommon is the early chase.
+        ("training-scarab", "normal", "일반", 0.026_f64, 780, 1, 1),
+        ("training-scarab", "normal", "고급", 0.007_f64, 220, 1, 1),
+        ("target-golem", "normal", "일반", 0.028_f64, 760, 1, 1),
+        ("target-golem", "normal", "고급", 0.009_f64, 240, 1, 1),
+        // Greenwood / first dungeon: common remains useful, uncommon upgrades bridge into rare.
         ("twig-imp", "normal", "일반", 0.030_f64, 620, 1, 1),
-        ("twig-imp", "normal", "고급", 0.018_f64, 300, 1, 2),
-        ("twig-imp", "normal", "희귀", 0.010_f64, 80, 2, 3),
+        ("twig-imp", "normal", "고급", 0.018_f64, 320, 1, 2),
+        ("twig-imp", "normal", "희귀", 0.004_f64, 60, 2, 2),
         ("moss-wolf", "normal", "일반", 0.032_f64, 600, 1, 1),
-        ("moss-wolf", "normal", "고급", 0.020_f64, 300, 1, 2),
-        ("moss-wolf", "normal", "희귀", 0.012_f64, 100, 2, 3),
+        ("moss-wolf", "normal", "고급", 0.020_f64, 320, 1, 2),
+        ("moss-wolf", "normal", "희귀", 0.006_f64, 80, 2, 2),
         ("goblin-scout", "normal", "일반", 0.034_f64, 560, 1, 1),
-        ("goblin-scout", "normal", "고급", 0.022_f64, 310, 1, 2),
-        ("goblin-scout", "normal", "희귀", 0.016_f64, 130, 3, 3),
-        ("goblin-brute", "elite", "고급", 0.026_f64, 640, 2, 2),
-        ("goblin-brute", "elite", "희귀", 0.022_f64, 360, 3, 3),
-        // Deep-delves / crystal hurdle keeps rare tier-3 available before epic appears later.
+        ("goblin-scout", "normal", "고급", 0.022_f64, 320, 1, 2),
+        ("goblin-scout", "normal", "희귀", 0.010_f64, 120, 2, 3),
+        ("goblin-brute", "elite", "고급", 0.026_f64, 680, 2, 2),
+        ("goblin-brute", "elite", "희귀", 0.018_f64, 320, 2, 3),
+        // Deep Delves / Crystal Cave: rare tier-3 becomes the main upgrade target.
         ("mine-bat", "normal", "고급", 0.024_f64, 700, 2, 2),
-        ("mine-bat", "normal", "희귀", 0.016_f64, 300, 3, 3),
+        ("mine-bat", "normal", "희귀", 0.018_f64, 300, 2, 3),
         ("ore-crawler", "normal", "고급", 0.026_f64, 640, 2, 2),
-        ("ore-crawler", "normal", "희귀", 0.020_f64, 360, 3, 3),
+        ("ore-crawler", "normal", "희귀", 0.022_f64, 360, 2, 3),
         ("crystal-wisp", "elite", "고급", 0.028_f64, 560, 2, 2),
-        ("crystal-wisp", "elite", "희귀", 0.026_f64, 440, 3, 3),
-        ("crystal-gazer", "elite", "고급", 0.030_f64, 520, 2, 2),
-        ("crystal-gazer", "elite", "희귀", 0.030_f64, 480, 3, 3),
+        ("crystal-wisp", "elite", "희귀", 0.030_f64, 440, 3, 3),
+        ("crystal-gazer", "elite", "고급", 0.030_f64, 500, 2, 2),
+        ("crystal-gazer", "elite", "희귀", 0.034_f64, 500, 3, 3),
+        // Cursed Frontier / Lich Tomb: rare stays common enough, epic begins as elite/dungeon chase.
+        ("swamp-toad", "normal", "고급", 0.026_f64, 520, 2, 2),
+        ("swamp-toad", "normal", "희귀", 0.030_f64, 480, 3, 3),
+        ("bog-witchling", "elite", "희귀", 0.036_f64, 760, 3, 3),
+        ("bog-witchling", "elite", "영웅", 0.006_f64, 240, 1, 1),
+        ("bone-guard", "normal", "희귀", 0.034_f64, 840, 3, 3),
+        ("bone-guard", "normal", "영웅", 0.004_f64, 160, 1, 1),
+        ("fallen-knight", "elite", "희귀", 0.038_f64, 700, 3, 3),
+        ("fallen-knight", "elite", "영웅", 0.010_f64, 300, 1, 2),
+        ("lich-acolyte", "elite", "희귀", 0.040_f64, 620, 3, 3),
+        ("lich-acolyte", "elite", "영웅", 0.014_f64, 380, 1, 2),
+        // Atlas Shore / Cyclops Forge: epic tier-2 is the expected dungeon-prep upgrade.
+        ("ash-siren", "normal", "희귀", 0.036_f64, 720, 3, 3),
+        ("ash-siren", "normal", "영웅", 0.008_f64, 280, 1, 1),
+        ("obsidian-crab", "normal", "희귀", 0.038_f64, 680, 3, 3),
+        ("obsidian-crab", "normal", "영웅", 0.010_f64, 320, 1, 2),
+        ("cyclops-apprentice", "elite", "희귀", 0.040_f64, 520, 3, 3),
+        ("cyclops-apprentice", "elite", "영웅", 0.018_f64, 480, 1, 2),
+        // Titan Highlands / Medusa Temple: epic tier-3 is stable before legendary unlocks.
+        ("titan-raider", "normal", "희귀", 0.036_f64, 440, 3, 3),
+        ("titan-raider", "normal", "영웅", 0.020_f64, 560, 2, 2),
+        ("bronze-hoplite", "normal", "희귀", 0.034_f64, 360, 3, 3),
+        ("bronze-hoplite", "normal", "영웅", 0.024_f64, 640, 2, 3),
+        ("oracle-sphinx", "elite", "영웅", 0.030_f64, 820, 2, 3),
+        ("gorgon-sentinel", "elite", "영웅", 0.034_f64, 760, 2, 3),
+        // Olympus Frontier / Titan Vault: legendary becomes visible while epic remains the floor.
+        ("styx-ferryman", "normal", "영웅", 0.030_f64, 820, 3, 3),
+        ("styx-ferryman", "normal", "전설", 0.010_f64, 220, 1, 2),
+        ("eidolon-guard", "elite", "영웅", 0.036_f64, 720, 3, 3),
+        ("olympus-sentinel", "elite", "영웅", 0.038_f64, 620, 3, 3),
+        ("olympus-sentinel", "elite", "전설", 0.016_f64, 380, 2, 3),
+        ("titan-warden", "elite", "영웅", 0.040_f64, 520, 3, 3),
+        ("titan-warden", "elite", "전설", 0.024_f64, 480, 2, 3),
     ];
     conn.execute("DELETE FROM monster_equipment_drops", [])?;
     for (monster_id, grade, rarity, chance, weight, min_tier, max_tier) in rows {
@@ -3435,7 +3458,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        assert_eq!(normal_drop_rows, 3);
+        assert_eq!(normal_drop_rows, 2);
         let region_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM regions", [], |row| row.get(0))
             .unwrap();
@@ -3467,6 +3490,53 @@ mod tests {
         std::env::set_var("VIBEMUD_HOME", tmp.path());
         init_app().unwrap();
         let (_paths, conn) = open_app().unwrap();
+
+        let uncovered_progression_monsters: i64 = conn
+            .query_row(
+                "WITH progression_monsters AS (
+                   SELECT DISTINCT m.id, m.monster_grade
+                   FROM monsters m
+                   WHERE m.id IN (
+                     SELECT monster_id FROM area_monsters
+                     UNION
+                     SELECT monster_id FROM dungeon_monsters
+                   )
+                 )
+                 SELECT COUNT(*)
+                 FROM progression_monsters pm
+                 WHERE NOT EXISTS (
+                   SELECT 1
+                   FROM monster_equipment_drops d
+                   WHERE d.monster_id = pm.id
+                     AND d.monster_grade = pm.monster_grade
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            uncovered_progression_monsters, 0,
+            "every area/dungeon monster should have at least one equipment drop rule"
+        );
+
+        let drop_rows_without_full_slot_coverage: i64 = conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM monster_equipment_drops d
+                 WHERE (
+                   SELECT COUNT(DISTINCT e.slot)
+                   FROM equipment_items e
+                   WHERE e.rarity = d.rarity
+                     AND e.tier BETWEEN d.min_tier AND d.max_tier
+                 ) != 8",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            drop_rows_without_full_slot_coverage, 0,
+            "each drop rule must resolve to a complete seeded equipment slot set"
+        );
 
         let early_heroic_or_better: i64 = conn
             .query_row(
@@ -3510,6 +3580,29 @@ mod tests {
             "early monsters should be covered by common/uncommon weighted rows"
         );
 
+        let early_slot_coverage: i64 = conn
+            .query_row(
+                "SELECT COUNT(DISTINCT e.slot)
+                 FROM monster_equipment_drops d
+                 JOIN equipment_items e
+                   ON e.rarity = d.rarity
+                  AND e.tier BETWEEN d.min_tier AND d.max_tier
+                 WHERE d.monster_id IN (
+                   SELECT monster_id FROM area_monsters
+                   WHERE area_id IN ('training-field', 'forest-edge')
+                   UNION
+                   SELECT monster_id FROM dungeon_monsters
+                   WHERE dungeon_id = 'goblin-den'
+                 )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            early_slot_coverage, 8,
+            "early common/uncommon/rare drops should cover every equipment slot"
+        );
+
         let next_region_rare_chance: f64 = conn
             .query_row(
                 "SELECT COALESCE(SUM(d.drop_chance), 0.0)
@@ -3527,8 +3620,77 @@ mod tests {
             )
             .unwrap();
         assert!(
-            (0.08..=0.10).contains(&next_region_rare_chance),
+            (0.10..=0.12).contains(&next_region_rare_chance),
             "deep-delves rare drop chance should be visible but not flood progression, got {next_region_rare_chance}"
+        );
+
+        let cursed_frontier_epic_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM monster_equipment_drops d
+                 WHERE d.rarity = '영웅'
+                   AND d.monster_id IN (
+                     SELECT monster_id FROM area_monsters
+                     WHERE area_id IN ('misty-swamp', 'fallen-fortress')
+                     UNION
+                     SELECT monster_id FROM dungeon_monsters
+                     WHERE dungeon_id = 'lich-tomb'
+                   )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            cursed_frontier_epic_rows >= 4,
+            "cursed frontier should introduce epic equipment before the next major region"
+        );
+
+        let pre_final_legendary_rows: i64 = conn
+            .query_row(
+                "SELECT COUNT(*)
+                 FROM monster_equipment_drops d
+                 WHERE d.rarity = '전설'
+                   AND d.monster_id IN (
+                     SELECT monster_id FROM area_monsters
+                     WHERE area_id IN (
+                       'training-field', 'forest-edge', 'old-mine', 'misty-swamp',
+                       'fallen-fortress', 'obsidian-coast', 'titan-steppe', 'oracle-ruins'
+                     )
+                     UNION
+                     SELECT monster_id FROM dungeon_monsters
+                     WHERE dungeon_id IN (
+                       'goblin-den', 'crystal-cave', 'lich-tomb', 'cyclops-forge',
+                       'medusa-temple'
+                     )
+                   )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            pre_final_legendary_rows, 0,
+            "legendary equipment should not appear before olympus/titan-vault progression"
+        );
+
+        let olympus_legendary_chance: f64 = conn
+            .query_row(
+                "SELECT COALESCE(SUM(d.drop_chance), 0.0)
+                 FROM monster_equipment_drops d
+                 WHERE d.rarity = '전설'
+                   AND d.monster_id IN (
+                     SELECT monster_id FROM area_monsters
+                     WHERE area_id IN ('styx-marsh', 'olympus-gate')
+                     UNION
+                     SELECT monster_id FROM dungeon_monsters
+                     WHERE dungeon_id = 'titan-vault'
+                   )",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            olympus_legendary_chance >= 0.05,
+            "olympus/titan-vault should make legendary gear visible, got {olympus_legendary_chance}"
         );
     }
 
@@ -3818,6 +3980,8 @@ prefer_multicall_binary = true
         player.mode = "auto_hunt".to_string();
         upsert_player(&conn, &player).unwrap();
         set_setting(&conn, "ui.view", "stats").unwrap();
+        set_setting(&conn, "onboarding.intro_seen", "true").unwrap();
+        set_setting(&conn, RUNTIME_CLOCK_TICK_KEY, "480").unwrap();
         conn.execute(
             "INSERT INTO inventory_items(id, item_id, item_type, name, rarity, quantity, acquired_at)
              VALUES ('test-loot', 'test-loot', 'material', 'Test Loot', 'Common', 3, ?1)",
@@ -3830,7 +3994,11 @@ prefer_multicall_binary = true
         assert_eq!(snapshot.player.level, 1);
         assert_eq!(snapshot.player.gold, 100);
         assert_eq!(snapshot.player.mode, "idle");
+        assert_eq!(snapshot.clock_tick, 0);
         assert!(setting_value(&conn, "ui.view").unwrap().is_none());
+        assert!(setting_value(&conn, "onboarding.intro_seen")
+            .unwrap()
+            .is_none());
         let inventory_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM inventory_items", [], |row| row.get(0))
             .unwrap();

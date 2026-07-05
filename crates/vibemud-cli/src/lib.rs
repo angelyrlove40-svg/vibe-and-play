@@ -123,6 +123,11 @@ pub struct SetupArgs {
 pub struct IntroArgs {
     #[arg(long, help = "Replay even if the one-time intro was already seen")]
     pub replay: bool,
+    #[arg(
+        long = "if-needed",
+        help = "Play only when the one-time intro has not been seen; stay silent otherwise"
+    )]
+    pub if_needed: bool,
     #[arg(long, help = "Skip animation delays for tests and smoke checks")]
     pub fast: bool,
 }
@@ -2209,10 +2214,9 @@ fn character_age_line(clock_tick: u64, lang: UiLanguage) -> String {
 }
 
 fn character_age_parts(clock_tick: u64) -> (u64, u64, u64) {
-    let base_years = 17;
     let total_hours = clock_tick / 20;
     let total_days = total_hours / 24;
-    let years = base_years + total_days / 360;
+    let years = total_days / 360;
     let days = total_days % 360;
     let hour = total_hours % 24;
     (years, days, hour)
@@ -5421,6 +5425,7 @@ fn run_setup(args: SetupArgs) -> Result<()> {
     if !args.yes && std::io::stdout().is_terminal() && !intro_seen()? {
         run_intro(IntroArgs {
             replay: false,
+            if_needed: false,
             fast: false,
         })?;
     }
@@ -5559,14 +5564,16 @@ const INTRO_DIALOGUE_EN: &[(&str, &str, &str)] = &[
 fn run_intro(args: IntroArgs) -> Result<()> {
     let (_paths, conn) = vibemud_db::open_app()?;
     if !args.replay && intro_seen_with_conn(&conn)? {
-        println!(
-            "{}",
-            label(
-                ui_language(),
-                "오프닝은 이미 재생되었습니다. 다시 보려면 `vibemud intro --replay`를 실행하세요.",
-                "Intro already seen. Run `vibemud intro --replay` to watch it again."
-            )
-        );
+        if !args.if_needed {
+            println!(
+                "{}",
+                label(
+                    ui_language(),
+                    "오프닝은 이미 재생되었습니다. 다시 보려면 `vibemud intro --replay`를 실행하세요.",
+                    "Intro already seen. Run `vibemud intro --replay` to watch it again."
+                )
+            );
+        }
         return Ok(());
     }
 
@@ -6409,10 +6416,10 @@ fn reset_game(yes: bool) -> Result<()> {
         "{}",
         integration_hint(
             lang,
-            "게임 리셋 완료: 새 모험을 시작할 수 있습니다. mudctl hunt start --area forest-edge --auto-start",
-            "Game reset complete: start a new run with mudctl hunt start --area forest-edge --auto-start",
-            "게임 리셋 완료: 새 모험을 시작할 수 있습니다. /vibemud:mud a",
-            "Game reset complete: start a new run with /vibemud:mud a",
+            "게임 리셋 완료: 다음 HUD 시작 시 오프닝을 다시 보여준 뒤 새 모험을 시작합니다. mudctl hunt start --area forest-edge --auto-start",
+            "Game reset complete: the next HUD start will replay the intro before the new run. mudctl hunt start --area forest-edge --auto-start",
+            "게임 리셋 완료: 다음 /vibemud:mud start 에서 오프닝을 다시 보여준 뒤 새 모험을 시작합니다.",
+            "Game reset complete: the next /vibemud:mud start will replay the intro before the new run.",
         )
     );
     println!(
@@ -6572,6 +6579,18 @@ mod tests {
         assert!(INTRO_DIALOGUE_KO.len() <= 6);
         assert_eq!(INTRO_NARRATION_KO.len(), INTRO_NARRATION_EN.len());
         assert_eq!(INTRO_DIALOGUE_KO.len(), INTRO_DIALOGUE_EN.len());
+    }
+
+    #[test]
+    fn intro_if_needed_flag_parses_for_hud_launchers() {
+        let cli = VibeMudCli::try_parse_from(["vibemud", "intro", "--if-needed"]).unwrap();
+        match cli.command {
+            VibeMudCommand::Intro(args) => {
+                assert!(args.if_needed);
+                assert!(!args.replay);
+            }
+            other => panic!("expected intro command, got {other:?}"),
+        }
     }
 
     #[test]
@@ -6755,42 +6774,79 @@ mod tests {
             !script.contains(r#"tmux kill-pane -t "$existing""#),
             "tmux selectors must not blindly kill stale recorded panes"
         );
+        assert!(
+            script.contains("intro --if-needed || true"),
+            "HUD panel launchers must play the one-time intro after a fresh install or reset before entering the live HUD"
+        );
     }
 
     #[test]
-    fn plugin_quest_cmux_selector_uses_fresh_pane_like_other_selectors() {
+    fn plugin_cmux_selectors_reuse_existing_hud_surface_before_creating_new_pane() {
         let script_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh");
         let script = std::fs::read_to_string(&script_path)
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", script_path.display()));
         let start = script
-            .find("open_cmux_quest_selector_pane()")
-            .expect("quest cmux selector function exists");
+            .find("open_cmux_selector_surface()")
+            .expect("shared cmux selector function exists");
         let tail = &script[start..];
         let end = tail
             .find("\nclose_cmux_panel()")
-            .expect("quest cmux selector function has close_cmux_panel boundary");
+            .expect("shared cmux selector function has close_cmux_panel boundary");
         let function = &tail[..end];
 
         assert!(
-            function.contains(r#""$cli" --id-format both new-pane --direction right"#),
-            "quest selector must create a fresh cmux pane instead of reusing the HUD pane"
+            function.contains(r#"cmux_surface_has_hud "$cli" "$existing""#)
+                && function
+                    .contains(r#"cmux_send_shell_command "$cli" "$existing" "$selector_cmd""#),
+            "cmux selectors should run inside the existing VibeMUD HUD surface when available"
         );
         assert!(
-            function.contains("extract_cmux_surface_ref"),
-            "quest selector must parse the newly-created cmux surface"
+            function.contains(r#""$cli" --id-format both new-pane --direction right"#)
+                && function.contains("extract_cmux_surface_ref"),
+            "cmux selectors should still create and parse a new surface when no HUD surface exists"
         );
         assert!(
-            function.contains(r#"focus_cmux_surface "$cli" "$surface""#),
-            "quest selector must use the same focus helper as map/stats/settings"
+            function.contains(r#"focus_cmux_surface "$cli" "$existing""#)
+                && function.contains(r#"focus_cmux_surface "$cli" "$surface""#),
+            "cmux selectors must focus either the reused HUD surface or the fallback fresh surface"
         );
         assert!(
-            !function.contains(r#"surface="$existing""#),
-            "quest selector must not send selector commands into the existing HUD process"
+            function.contains("Do not close it"),
+            "stale cmux state pointing at a non-VibeMUD surface must not be closed"
         );
         assert!(
-            !function.contains(r#"[[ -n "$existing" ]] || return 1"#),
-            "quest selector must not require a pre-existing HUD pane"
+            script.contains("printf 'true; bash %s'"),
+            "cmux launchers must run as children of the interactive shell so HUD panes can be reused for menus"
+        );
+    }
+
+    #[test]
+    fn plugin_tmux_selectors_reuse_recorded_hud_pane() {
+        let script_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude-marketplace/plugins/vibemud/scripts/vibemud-claude.sh");
+        let script = std::fs::read_to_string(&script_path)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", script_path.display()));
+        let start = script
+            .find("open_tmux_selector_pane()")
+            .expect("shared tmux selector function exists");
+        let tail = &script[start..];
+        let end = tail
+            .find("\nfocus_tmux_pane()")
+            .expect("shared tmux selector function has focus_tmux_pane boundary");
+        let function = &tail[..end];
+
+        assert!(
+            function.contains(r#"pane_exists "$existing" && tmux_pane_has_vibemud "$existing""#),
+            "tmux selectors must verify the recorded pane is a VibeMUD HUD before reusing it"
+        );
+        assert!(
+            function.contains(r#"tmux respawn-pane -k -t "$pane_id" bash -lc "$selector_cmd""#),
+            "tmux selectors should replace the HUD process in the existing pane instead of splitting another pane"
+        );
+        assert!(
+            function.contains("tmux split-window"),
+            "tmux selectors should still create a fallback pane when no reusable HUD pane exists"
         );
     }
 
@@ -6987,6 +7043,86 @@ mod tests {
     }
 
     #[test]
+    fn plugin_windows_dispatcher_covers_hook_command_surface() {
+        let plugin_scripts = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude-marketplace/plugins/vibemud/scripts");
+        let dispatcher = std::fs::read_to_string(plugin_scripts.join("vibemud-claude.ps1"))
+            .expect("Windows dispatcher vibemud-claude.ps1 must exist next to vibemud-claude.sh");
+
+        for token in [
+            "'start'",
+            "'end'",
+            "'help'",
+            "'set'",
+            "'panel'",
+            "'reset'",
+            "'inventory'",
+            "'quest'",
+        ] {
+            assert!(
+                dispatcher.contains(token),
+                "Windows dispatcher must keep the {token} command surface"
+            );
+        }
+        for ack in [
+            "사냥 시작 · HUD 열림",
+            "정지 완료",
+            "장비창: 열림",
+            "지도: HUD · 선택은 /mud a <지역/던전>",
+            "게임 리셋 완료 · /mud start 시 오프닝 후 HUD",
+            "차단: watch (panel 권장)",
+        ] {
+            assert!(
+                dispatcher.contains(ack),
+                "Windows dispatcher acknowledgements must stay aligned with vibemud-claude.sh: {ack}"
+            );
+        }
+        assert!(
+            dispatcher.contains("split-pane") && dispatcher.contains("VibeMUD HUD"),
+            "Windows dispatcher must open the HUD as a Windows Terminal split"
+        );
+        assert!(
+            dispatcher.contains("Test-HudProcess"),
+            "Windows dispatcher must reuse a verified existing HUD before creating panes"
+        );
+        assert!(
+            dispatcher.contains("stats-select") && dispatcher.contains("map-select"),
+            "Windows selectors must reuse the shared bash selector entrypoints via Git Bash when available"
+        );
+    }
+
+    #[test]
+    fn plugin_context_hook_routes_dispatchers_per_platform() {
+        let plugin_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../claude-marketplace/plugins/vibemud");
+        let hook = std::fs::read_to_string(plugin_root.join("scripts/vibemud-context-hook.js"))
+            .expect("Node context hook must exist for cross-platform hook execution");
+        let hooks_json = std::fs::read_to_string(plugin_root.join("hooks/hooks.json"))
+            .expect("hooks.json is readable");
+
+        assert!(
+            hooks_json.contains("node \\\"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\\\"")
+                || hooks_json
+                    .contains("node \"${CLAUDE_PLUGIN_ROOT}/scripts/vibemud-context-hook.js\""),
+            "hooks.json must invoke the Node hook with an explicit interpreter (shebang-only .py does not run on native Windows)"
+        );
+        assert!(
+            hook.contains("process.platform === 'win32'")
+                && hook.contains("vibemud-claude.ps1")
+                && hook.contains("vibemud-claude.sh"),
+            "context hook must route to the PowerShell dispatcher on Windows and bash dispatcher on POSIX"
+        );
+        assert!(
+            hook.contains("VIBEMUD_CONTEXT_MODE") && hook.contains("'hook'"),
+            "context hook must force hook context mode for dispatcher acknowledgements"
+        );
+        assert!(
+            hook.contains("decision: 'block'"),
+            "context hook must block prompt expansion so game output stays out of the coding context"
+        );
+    }
+
+    #[test]
     fn normalizes_korean_top_level_shortcuts() {
         assert_eq!(
             normalize_mudctl_argv(vec!["mudctl".into(), "캐릭터".into()]),
@@ -7076,7 +7212,7 @@ mod tests {
         let header = render_normal_header(&snapshot, &dto, inner, &border, UiLanguage::Ko);
         let joined = header.join("\n");
         assert!(joined.contains("VibeMUD 상태"));
-        assert!(joined.contains("나이 17세 0일 00시"));
+        assert!(joined.contains("나이 0세 0일 00시"));
         assert!(joined.contains("캐릭터"));
         assert!(joined.contains("위치"));
         assert!(joined.contains("HP"));
@@ -7107,8 +7243,8 @@ mod tests {
         let header = render_normal_header(&snapshot, &dto, inner, &border, UiLanguage::Ko);
         let joined = header.join("\n");
 
-        assert!(joined.contains("나이 17세 0일 01시"));
-        assert!(!joined.contains("나이 17세 3일 00시"));
+        assert!(joined.contains("나이 0세 0일 01시"));
+        assert!(!joined.contains("나이 0세 3일 00시"));
         std::env::remove_var("NO_COLOR");
     }
 
@@ -7127,10 +7263,11 @@ mod tests {
 
     #[test]
     fn character_age_advances_one_hour_per_twenty_ticks() {
-        assert_eq!(character_age_parts(0), (17, 0, 0));
-        assert_eq!(character_age_parts(19), (17, 0, 0));
-        assert_eq!(character_age_parts(20), (17, 0, 1));
-        assert_eq!(character_age_parts(20 * 24), (17, 1, 0));
+        assert_eq!(character_age_parts(0), (0, 0, 0));
+        assert_eq!(character_age_parts(19), (0, 0, 0));
+        assert_eq!(character_age_parts(20), (0, 0, 1));
+        assert_eq!(character_age_parts(20 * 24), (0, 1, 0));
+        assert_eq!(character_age_parts(20 * 24 * 360), (1, 0, 0));
     }
 
     #[test]
