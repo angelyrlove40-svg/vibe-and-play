@@ -1,6 +1,6 @@
 {
   "name": "@vibemud/native-darwin-arm64",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "description": "Native VibeMUD binaries for aarch64-apple-darwin",
   "license": "MIT",
   "os": [
