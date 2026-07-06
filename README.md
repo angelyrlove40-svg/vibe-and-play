@@ -38,7 +38,7 @@ GitHub README에서 바로 움직이는 미리보기는 GIF로 제공하며, 전
 
 Claude Code에서 사용할 때는 CLI가 먼저 `PATH` 또는 `VIBEMUD_BIN_DIR`에 있어야 합니다.
 
-공개 npm 패키지(`latest`는 2026-07-06 확인 기준 `0.1.28`):
+공개 npm 패키지(`latest`는 2026-07-06 확인 기준 `0.1.27`):
 
 ```bash
 npm install -g vibemud
@@ -93,14 +93,14 @@ Claude Code를 재시작한 뒤, 아래 가이드만 기본 사용법으로 안�
 
 ## 배포/검증 상태
 
-2026-07-06 기준 npm 공개 배포는 완료된 상태입니다. 사용자 설치 안내는 `latest` 또는 `0.1.28+` 기준으로만 유지합니다.
+2026-07-06 기준 npm `latest`는 `0.1.27`이고, `0.1.28`은 GitHub 릴리스(tag `v0.1.28`)까지만 공개된 상태입니다. 사용자 설치 안내는 `latest` 기준으로 유지합니다.
 
-- `vibemud@0.1.28`이 npm `latest`입니다. Windows 네이티브 CLI/plugin 경로가 포함됩니다(구현됨 · smoke 미검증).
-- 6개 optional native package가 모두 `0.1.28`로 공개되어 있습니다: `@vibemud/native-darwin-arm64`, `@vibemud/native-darwin-x64`, `@vibemud/native-linux-arm64-gnu`, `@vibemud/native-linux-x64-gnu`, `@vibemud/native-win32-arm64-msvc`, `@vibemud/native-win32-x64-msvc`.
+- npm `latest`는 `vibemud@0.1.27`입니다.
+- 6개 optional native package가 모두 `0.1.27`로 공개되어 있습니다: `@vibemud/native-darwin-arm64`, `@vibemud/native-darwin-x64`, `@vibemud/native-linux-arm64-gnu`, `@vibemud/native-linux-x64-gnu`, `@vibemud/native-win32-arm64-msvc`, `@vibemud/native-win32-x64-msvc`.
 - clean install smoke에서 `npm install --prefix <tmp> vibemud@latest` 후 `vibemud`, `mudctl`, `vibemud-runtime`, `vibemud-hud`의 `--help` 실행을 확인했습니다.
 - `0.1.26`은 npm publish는 성공했지만 일부 macOS 설치에서 native binary 실행 권한이 `0644`로 풀려 `EACCES`가 발생할 수 있어 `0.1.27`로 대체했습니다.
 - `0.1.27`은 native/root postinstall에서 실행 권한을 보정하고, pack/test 검증에 회귀 방지를 추가했습니다.
-- `0.1.28`은 native Windows CLI/Claude plugin 경로(Node context hook + PowerShell dispatcher)를 추가했습니다.
+- `0.1.28`은 native Windows CLI/Claude plugin 경로(Node context hook + PowerShell dispatcher)를 추가한 GitHub-only 릴리스입니다. npm publish는 npm 인증 복구 후 진행합니다. Claude plugin은 GitHub marketplace 경로로 이미 0.1.28을 설치합니다.
 
 ## 현재 지원 상태
 
@@ -112,7 +112,7 @@ Claude Code를 재시작한 뒤, 아래 가이드만 기본 사용법으로 안�
 | tmux | ✅ 검증 완료 | Claude Code 옆 오른쪽 HUD pane smoke 완료. 메뉴는 검증된 기존 HUD pane 우선 재사용 |
 | cmux | ✅ 검증 완료 | Claude Code에서 오른쪽 cmux HUD pane smoke 완료. 메뉴는 검증된 기존 HUD surface 우선 재사용 |
 | macOS Ghostty | ✅ 검증 완료 | Ghostty native split/HUD smoke 완료. selector는 기존 HUD split 우선 사용 |
-| npm package | ✅ 배포 완료 | npm `latest`는 2026-07-06 확인 기준 `vibemud@0.1.28`; darwin/linux/win32 x64·arm64 optional native packages publish 완료 |
+| npm package | ✅ 배포 완료 | npm `latest`는 2026-07-06 확인 기준 `vibemud@0.1.27`; `0.1.28`은 GitHub-only(태그 `v0.1.28`), npm publish는 인증 복구 후 진행 |
 | Plain terminal fallback | 보조 경로 | Claude Code plugin이 없을 때의 CLI 보조 경로이며, README의 주 사용 가이드는 아님 |
 | Codex `$mud` / `vibemud session codex` | ❌ 현재 미지원 | 실제 Codex 동작 실패. repo-local skill/hook 문서는 향후 재작업용이며 공개 지원 경로가 아님 |
 | iTerm2 | ❌ 현재 미지원 | native iTerm 자동화 실패/미구현. 지원 경로로 안내하지 않음 |
@@ -158,7 +158,7 @@ scripts/install.ps1 -For claude -Scope local
 - **Rust workspace**: 게임 엔진, CLI, 세션/HUD 제어 로직
 - **SQLite**: 로컬 캐릭터·인벤토리·퀘스트 상태 저장
 - **Claude Code plugin**: `/vibemud:mud ...` slash command 진입점
-- **npm package**: 현재 npm `latest`는 `0.1.28` multi-platform release
+- **npm package**: 현재 npm `latest`는 `0.1.27` multi-platform release (`0.1.28`은 GitHub-only)
 - **tmux / cmux / Ghostty HUD**: 검증 완료된 side-pane 표시 경로
 
 ## 구현 예정

@@ -9,7 +9,7 @@ VibeMUD는 개발자 터미널 옆에서 돌아가는 **로컬 방치형 MUD/RPG
 
 ## 설치
 
-2026-07-06 확인 기준 npm `latest`는 **`vibemud@0.1.28` multi-platform release**입니다. `0.1.28`은 native Windows CLI/Claude plugin 경로(구현됨 · smoke 미검증)를 포함한 공개 권장 버전입니다. multi-platform release는 matching `@vibemud/native-*` optional package가 먼저 publish된 뒤 root package를 publish합니다.
+2026-07-06 확인 기준 npm `latest`는 **`vibemud@0.1.27` multi-platform release**입니다. `0.1.28`(native Windows CLI/Claude plugin 경로 포함, 구현됨 · smoke 미검증)은 GitHub tag `v0.1.28`로만 공개되어 있으며 npm publish는 인증 복구 후 진행합니다. multi-platform release는 matching `@vibemud/native-*` optional package가 먼저 publish된 뒤 root package를 publish합니다.
 
 Repository metadata는 `https://github.com/angelyrlove40-svg/vibe-and-play`를 기준으로 유지합니다.
 

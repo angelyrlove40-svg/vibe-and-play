@@ -8,7 +8,7 @@ VibeMUD is a Rust-based local idle MUD/RPG that runs beside Claude Code as a sid
 - Verified pane targets: tmux, cmux, and macOS Ghostty.
 - Implemented but not smoke-verified: native Windows CLI (`vibemud session windows-terminal`, wt.exe split) and the native Windows Claude plugin path (Node context hook `vibemud-context-hook.js` + PowerShell dispatcher `vibemud-claude.ps1`, requires Node.js >=18). Do not promote these to verified support without real Windows smoke evidence.
 - Unsupported unless fresh smoke evidence and maintainer approval exist: Codex `$mud`, Codex hook installers/session setup, iTerm2 native automation, and `~mud` routing.
-- Source/package version in this repo is `0.1.28`; npm `latest` checked on 2026-07-06 is `vibemud@0.1.28`.
+- Source/package version in this repo is `0.1.28` (GitHub/tag `v0.1.28` only); npm `latest` checked on 2026-07-06 is still `vibemud@0.1.27`.
 
 Keep the public quick start centered on:
 
@@ -25,8 +25,8 @@ Keep the public quick start centered on:
 ## npm release status
 
 - Public install path: `npm install -g vibemud` or explicit `vibemud@latest`; do not recommend pinning `0.1.26`.
-- `0.1.28` is the current multi-platform npm release with all six `@vibemud/native-*` packages published; it adds the native Windows CLI/plugin paths (implemented, not smoke-verified).
-- `0.1.27` was the previous fixed multi-platform release.
+- `0.1.27` is the current fixed multi-platform npm release with all six `@vibemud/native-*` packages published.
+- `0.1.28` is a GitHub-only release (tag `v0.1.28`): it adds the native Windows CLI/plugin paths (implemented, not smoke-verified). npm publish for 0.1.28 is deferred until valid npm credentials or a trusted publisher exist; do not document 0.1.28 as npm `latest` until it is actually published.
 - `0.1.26` was published but had a native executable permission issue on macOS installs (`EACCES` from 0644 binaries); treat it as superseded.
 - Preserve native/root postinstall executable-bit repair and tests unless a registry install smoke proves they are no longer needed.
 
