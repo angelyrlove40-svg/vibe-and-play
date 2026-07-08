@@ -1,4 +1,4 @@
-# VibeMUD Claude Code dispatcher for native Windows (PowerShell 5.1+ / pwsh).
+﻿# VibeMUD Claude Code dispatcher for native Windows (PowerShell 5.1+ / pwsh).
 #
 # This is the Windows counterpart of vibemud-claude.sh. It implements the
 # safe/hook command surface used by the plugin context hook, plus verbose
@@ -83,22 +83,18 @@ function Invoke-Vibemud {
   param([string[]]$CommandArgs)
   $Bin = Resolve-VibemudBinary 'vibemud'
   if (-not $Bin) {
-    Write-Error 'vibemud binary not found (VIBEMUD_BIN_DIR, PATH, %LOCALAPPDATA%\VibeMUD\bin, target\release). Install with: npm install -g vibemud'
-    return 127
+    throw 'vibemud binary not found (VIBEMUD_BIN_DIR, PATH, %LOCALAPPDATA%\VibeMUD\bin, target\release). Install with: npm install -g vibemud'
   }
   & $Bin @CommandArgs
-  return $LASTEXITCODE
 }
 
 function Invoke-Mudctl {
   param([string[]]$CommandArgs)
   $Bin = Resolve-VibemudBinary 'mudctl'
   if (-not $Bin) {
-    Write-Error 'mudctl binary not found (VIBEMUD_BIN_DIR, PATH, %LOCALAPPDATA%\VibeMUD\bin, target\release). Install with: npm install -g vibemud'
-    return 127
+    throw 'mudctl binary not found (VIBEMUD_BIN_DIR, PATH, %LOCALAPPDATA%\VibeMUD\bin, target\release). Install with: npm install -g vibemud'
   }
   & $Bin @CommandArgs
-  return $LASTEXITCODE
 }
 
 function Invoke-Quiet {
@@ -109,11 +105,15 @@ function Invoke-Quiet {
   )
   $Output = @()
   $Code = 1
+  # Windows PowerShell 5.1 turns redirected native stderr into terminating
+  # NativeCommandError under $ErrorActionPreference = 'Stop'; relax it locally
+  # so warnings on stderr do not abort the captured call.
+  $ErrorActionPreference = 'Continue'
   try {
     if ($Tool -eq 'vibemud') {
-      $Output = Invoke-Vibemud -CommandArgs $CommandArgs 2>&1
+      $Output = @(Invoke-Vibemud -CommandArgs $CommandArgs 2>&1)
     } else {
-      $Output = Invoke-Mudctl -CommandArgs $CommandArgs 2>&1
+      $Output = @(Invoke-Mudctl -CommandArgs $CommandArgs 2>&1)
     }
     $Code = $LASTEXITCODE
     if ($null -eq $Code) { $Code = 0 }
@@ -134,6 +134,22 @@ function Get-CommandLabel {
   return $Label
 }
 
+function ConvertTo-CommandLineArgument {
+  # Start-Process joins array ArgumentList items with spaces WITHOUT quoting,
+  # so any item containing spaces (working directory, pane titles, -Command
+  # payloads) would be split apart. Quote each item per Windows argv rules.
+  param([string]$Value)
+  if ($Value -match '^[^\s"]+$') { return $Value }
+  $Escaped = $Value -replace '(\\*)"', '$1$1\"'
+  $Escaped = $Escaped -replace '(\\+)$', '$1$1'
+  return '"' + $Escaped + '"'
+}
+
+function ConvertTo-CommandLine {
+  param([string[]]$Items)
+  return (@($Items | ForEach-Object { ConvertTo-CommandLineArgument $_ }) -join ' ')
+}
+
 # --- Windows Terminal HUD panel ----------------------------------------------
 function Get-WindowsTerminal {
   foreach ($Name in @('wt', 'wt.exe')) {
@@ -152,14 +168,35 @@ function Get-PowerShellHost {
 }
 
 function Get-GitBash {
+  # VS Code/Cursor terminals commonly expose C:\Windows\System32\bash.exe (WSL)
+  # on PATH. WSL bash cannot run the selector with Windows C:/ paths, so only
+  # accept the bash.exe that ships with Git for Windows.
+  $Git = Get-Command git.exe -ErrorAction SilentlyContinue
+  if ($Git -and $Git.Source) {
+    $GitRoot = Split-Path -Parent (Split-Path -Parent $Git.Source)
+    foreach ($Candidate in @((Join-Path $GitRoot 'bin\bash.exe'), (Join-Path $GitRoot 'usr\bin\bash.exe'))) {
+      if (Test-Path -LiteralPath $Candidate) { return $Candidate }
+    }
+  }
   foreach ($Name in @('bash.exe', 'bash')) {
     $Found = Get-Command $Name -ErrorAction SilentlyContinue
-    if ($Found) { return $Found.Source }
+    if ($Found -and $Found.Source -and $Found.Source -notmatch '\\Windows\\System32\\') { return $Found.Source }
   }
   foreach ($Candidate in @('C:\Program Files\Git\bin\bash.exe', 'C:\Program Files (x86)\Git\bin\bash.exe')) {
     if (Test-Path -LiteralPath $Candidate) { return $Candidate }
   }
   return $null
+}
+
+function Test-InsideWindowsTerminal {
+  # WT_SESSION is inherited by nested apps (e.g. VS Code/Cursor launched from a
+  # WT tab), so it alone does not prove this process renders inside WT. VS Code
+  # style integrated terminals set TERM_PROGRAM (e.g. 'vscode'); real Windows
+  # Terminal leaves it unset or sets 'WindowsTerminal'. Targeting `-w 0` from a
+  # VS Code terminal would inject panes into an unrelated WT window.
+  if (-not $env:WT_SESSION) { return $false }
+  if ($env:TERM_PROGRAM -and $env:TERM_PROGRAM -ne 'WindowsTerminal') { return $false }
+  return $true
 }
 
 function Test-HudProcess {
@@ -185,14 +222,16 @@ function Open-BestPanel {
   $Shell = Get-PowerShellHost
   $HudCommand = "& '$($VibemudBin -replace "'", "''")' hud --panel --refresh 1 --log-lines 999"
   $WtArgs = @()
-  if ($env:WT_SESSION) { $WtArgs += @('-w', '0') }
+  if (Test-InsideWindowsTerminal) { $WtArgs += @('-w', '0') }
+  # -ExecutionPolicy Bypass: the resolved binary may be an npm-generated .ps1
+  # shim, which the default Restricted policy would refuse to run in the pane.
   $WtArgs += @(
     'split-pane', '-H', '--size', '0.4', '--title', 'VibeMUD HUD',
     '-d', (Get-Location).Path,
-    $Shell, '-NoLogo', '-NoProfile', '-Command', $HudCommand
+    $Shell, '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', $HudCommand
   )
   try {
-    $Proc = Start-Process -FilePath $Wt -ArgumentList $WtArgs -PassThru -WindowStyle Hidden
+    $Proc = Start-Process -FilePath $Wt -ArgumentList (ConvertTo-CommandLine $WtArgs) -PassThru -WindowStyle Hidden
     if ($Proc) { $Proc.WaitForExit() }
     return ($Proc -and $Proc.ExitCode -eq 0)
   } catch {
@@ -214,6 +253,31 @@ function Close-HudPanel {
   }
 }
 
+function Get-SelectorProcesses {
+  # Selector panes are Git Bash processes running our dispatcher's *-select
+  # entrypoints; the command-line match keeps user bash sessions untouched.
+  $Selectors = @()
+  try {
+    $Procs = Get-CimInstance Win32_Process -Filter "Name = 'bash.exe'" -ErrorAction SilentlyContinue
+    foreach ($Proc in @($Procs)) {
+      if ($Proc.CommandLine -and $Proc.CommandLine -match 'vibemud-claude\.sh' -and $Proc.CommandLine -match '-select') {
+        $Selectors += $Proc
+      }
+    }
+  } catch {
+  }
+  return $Selectors
+}
+
+function Close-SelectorPanes {
+  # wt.exe cannot retarget an existing pane, so switching selectors means
+  # closing the verified previous selector pane (its bash root exits, the wt
+  # pane closes) before opening the next one — the respawn-pane equivalent.
+  foreach ($Proc in @(Get-SelectorProcesses)) {
+    Stop-Process -Id $Proc.ProcessId -Force -ErrorAction SilentlyContinue
+  }
+}
+
 function Open-SelectorPane {
   param(
     [ValidateSet('stats-select', 'map-select', 'quest-select', 'settings-select')]
@@ -226,17 +290,18 @@ function Open-SelectorPane {
   $Bash = Get-GitBash
   $Dispatcher = Join-Path $script:ScriptDir 'vibemud-claude.sh'
   if (-not ($Wt -and $Bash -and (Test-Path -LiteralPath $Dispatcher))) { return $false }
+  Close-SelectorPanes
   $DispatcherPosix = ($Dispatcher -replace '\\', '/')
   $BashCommand = "VIBEMUD_CONTEXT_MODE=unsafe '$DispatcherPosix' $Selector"
   $WtArgs = @()
-  if ($env:WT_SESSION) { $WtArgs += @('-w', '0') }
+  if (Test-InsideWindowsTerminal) { $WtArgs += @('-w', '0') }
   $WtArgs += @(
     'split-pane', '-H', '--size', '0.4', '--title', $Title,
     '-d', (Get-Location).Path,
     $Bash, '-lc', $BashCommand
   )
   try {
-    $Proc = Start-Process -FilePath $Wt -ArgumentList $WtArgs -PassThru -WindowStyle Hidden
+    $Proc = Start-Process -FilePath $Wt -ArgumentList (ConvertTo-CommandLine $WtArgs) -PassThru -WindowStyle Hidden
     if ($Proc) { $Proc.WaitForExit() }
     return ($Proc -and $Proc.ExitCode -eq 0)
   } catch {
@@ -300,6 +365,8 @@ VibeMUD는 코딩 중 옆에서 자동으로 진행되는 로컬 MUD RPG입니�
 Windows 안내
 ------------------------------------------------------------
   HUD pane은 Windows Terminal(wt.exe)에서 오른쪽 split로 열립니다.
+  VS Code/Cursor 통합 터미널에서는 HUD가 별도 Windows Terminal 창으로 열립니다.
+  wt.exe가 없으면 새 통합 터미널에서 직접 실행하세요: vibemud hud --panel
   Git Bash가 설치되어 있으면 선택창(↑/↓/Enter/q)도 pane으로 열립니다.
   Git Bash가 없으면 HUD 뷰 전환 + 직접 명령으로 조작합니다:
     /vibemud:mud a <지역/던전>   지역/던전 이동
@@ -320,6 +387,7 @@ function Invoke-ResetGameProgress {
     if ($Code -ne 0) { return $false }
     Invoke-Quiet mudctl @('stats', 'close') | Out-Null
     Close-HudPanel
+    Close-SelectorPanes
     Write-Ack '게임 리셋 완료 · /mud start 시 오프닝 후 HUD'
     return $true
   }
@@ -329,6 +397,7 @@ function Invoke-ResetGameProgress {
   if ($LASTEXITCODE -ne 0) { return $false }
   Invoke-Mudctl @('stats', 'close') | Out-Null
   Close-HudPanel
+  Close-SelectorPanes
   return $true
 }
 
@@ -373,6 +442,7 @@ function Invoke-StartCommand {
   } else {
     Write-Output ''
     Write-Output 'VibeMUD is running, but no Windows Terminal side-panel was available.'
+    Write-Output 'In VS Code/Cursor, open a second integrated terminal and run: vibemud hud --panel'
     Write-Output 'Use /vibemud:mud now or /vibemud:mud log while coding.'
     Write-Output ''
   }
@@ -427,6 +497,7 @@ switch ($Command) {
       Invoke-Vibemud @('session', 'stop') | Out-Null
     }
     Close-HudPanel
+    Close-SelectorPanes
     if (Test-SafeContext) { Write-Ack '정지 완료' }
     break
   }
@@ -537,10 +608,11 @@ switch ($Command) {
       Write-Output 'VibeMUD right-side HUD panel is open.'
     } else {
       if (Test-SafeContext) {
-        Write-Ack 'HUD 실패'
+        Write-Ack 'HUD 실패 · 새 터미널에서 vibemud hud --panel'
         exit 3
       }
       Write-Output 'Windows Terminal (wt.exe) is required for the persistent side HUD panel.'
+      Write-Output 'In VS Code/Cursor, open a second integrated terminal and run: vibemud hud --panel'
     }
     break
   }

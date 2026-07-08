@@ -184,10 +184,28 @@ function writeVibeActivity(active, source = 'claude', event = null) {
     path.dirname(filePath),
     `${path.basename(filePath)}.${process.pid}.tmp`
   );
-  writePrivateText(tmpPath, JSON.stringify(payload, null, 2));
-  fs.renameSync(tmpPath, filePath);
+  const text = JSON.stringify(payload, null, 2);
+  writePrivateText(tmpPath, text);
+  try {
+    fs.renameSync(tmpPath, filePath);
+  } catch (_) {
+    // Windows refuses rename-over-file while another process holds the target
+    // open (EPERM/EACCES); fall back to a direct (non-atomic) write.
+    writePrivateText(filePath, text);
+    try {
+      fs.unlinkSync(tmpPath);
+    } catch (_) {}
+  }
   try {
     fs.chmodSync(filePath, 0o600);
+  } catch (_) {}
+}
+
+// Activity tracking is best-effort telemetry for the game runtime; it must
+// never break an ordinary coding prompt on filesystem/permission errors.
+function writeVibeActivitySafe(active, source, event) {
+  try {
+    writeVibeActivity(active, source, event);
   } catch (_) {}
 }
 
@@ -343,6 +361,11 @@ function runDispatcher(args) {
   const env = { ...process.env };
   if (!env.VIBEMUD_CONTEXT_MODE) env.VIBEMUD_CONTEXT_MODE = 'hook';
   if (!env.VIBEMUD_CONTEXT_HOOK) env.VIBEMUD_CONTEXT_HOOK = '1';
+  // VS Code/Cursor JS debug terminals inject a debugger bootloader via
+  // NODE_OPTIONS; child node processes (e.g. npm .ps1/.cmd shims) would try to
+  // attach to the editor's debugger and stall or pollute stderr.
+  delete env.NODE_OPTIONS;
+  delete env.VSCODE_INSPECTOR_OPTIONS;
 
   const proc = spawnSync(invocation.command, invocation.argv, {
     env,
@@ -361,14 +384,19 @@ function runDispatcher(args) {
 
   const stdout = `${proc.stdout || ''}${proc.stderr || ''}`;
   const code = typeof proc.status === 'number' ? proc.status : 1;
-  const commandLog = path.join(logDir(), 'claude-hook-commands.log');
-  let logText = `$ ${[invocation.command, ...invocation.argv].map(shellQuoteForLog).join(' ')}\n`;
-  if (stdout) {
-    logText += stdout;
-    if (!stdout.endsWith('\n')) logText += '\n';
+  let commandLog = '(log unavailable)';
+  try {
+    commandLog = path.join(logDir(), 'claude-hook-commands.log');
+    let logText = `$ ${[invocation.command, ...invocation.argv].map(shellQuoteForLog).join(' ')}\n`;
+    if (stdout) {
+      logText += stdout;
+      if (!stdout.endsWith('\n')) logText += '\n';
+    }
+    logText += `exit=${code}\n\n`;
+    appendPrivateText(commandLog, logText);
+  } catch (_) {
+    // Logging is best-effort; a read-only or locked log must not fail the command.
   }
-  logText += `exit=${code}\n\n`;
-  appendPrivateText(commandLog, logText);
   const summary = safeDispatcherSummary(args, stdout);
   return { code, detail: commandLog, summary };
 }
@@ -412,9 +440,9 @@ function main() {
   const eventName = String(event.hook_event_name || '');
   if (!matched) {
     if (ACTIVE_CODING_EVENTS.has(eventName)) {
-      writeVibeActivity(true, 'claude', event);
+      writeVibeActivitySafe(true, 'claude', event);
     } else if (STOP_CODING_EVENTS.has(eventName)) {
-      writeVibeActivity(false, 'claude', event);
+      writeVibeActivitySafe(false, 'claude', event);
     }
     return 0;
   }

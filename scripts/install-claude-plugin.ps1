@@ -28,6 +28,10 @@ param(
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 
+if (-not $env:LOCALAPPDATA) {
+  Write-Error 'LOCALAPPDATA environment variable is not set; cannot locate the VibeMUD shim directory.'
+  exit 1
+}
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $MarketplaceDir = Join-Path $RepoRoot 'claude-marketplace'
 $MarketplaceName = 'vibemud-local'
@@ -78,6 +82,9 @@ claude plugin validate $MarketplaceDir
 if ($LASTEXITCODE -ne 0) { throw "claude plugin validate failed with exit code $LASTEXITCODE" }
 
 function Test-MarketplaceExists {
+  # PS 5.1 turns redirected native stderr into terminating errors under
+  # $ErrorActionPreference = 'Stop'; relax it locally for the probe call.
+  $ErrorActionPreference = 'Continue'
   try {
     $Raw = claude plugin marketplace list --json 2>$null | Out-String
     $Data = $Raw | ConvertFrom-Json
@@ -90,6 +97,7 @@ function Test-MarketplaceExists {
 }
 
 function Test-PluginInstalled {
+  $ErrorActionPreference = 'Continue'
   try {
     $Raw = claude plugin list --json 2>$null | Out-String
     $Data = $Raw | ConvertFrom-Json
@@ -111,6 +119,7 @@ function Test-PluginInstalled {
 if (Test-MarketplaceExists) {
   Write-Host "==> Updating existing marketplace: $MarketplaceName"
   claude plugin marketplace update $MarketplaceName
+  if ($LASTEXITCODE -ne 0) { throw "claude plugin marketplace update failed with exit code $LASTEXITCODE" }
 } else {
   Write-Host "==> Adding marketplace: $MarketplaceDir"
   claude plugin marketplace add $MarketplaceDir --scope $Scope

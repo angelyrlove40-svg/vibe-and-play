@@ -25,16 +25,23 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $env:LOCALAPPDATA) {
+  throw 'LOCALAPPDATA environment variable is not set; cannot locate the VibeMUD shim directory.'
+}
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $ShimDir = Join-Path $env:LOCALAPPDATA 'VibeMUD\bin'
 $Bins = @('vibemud', 'mudctl', 'vibemud-hud', 'vibemud-runtime')
 
 function Build-Release {
   if ($SkipBuild) { return }
+  if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
+    throw 'cargo not found: install Rust (https://rustup.rs) or rerun with -SkipBuild against prebuilt binaries.'
+  }
   Write-Host '==> Building VibeMUD release binaries'
   Push-Location $RepoRoot
   try {
     cargo build --workspace --release
+    if ($LASTEXITCODE -ne 0) { throw "cargo build failed with exit code $LASTEXITCODE" }
   } finally {
     Pop-Location
   }
@@ -66,6 +73,7 @@ function Invoke-FirstTimeSetup {
   $VibeMudCmd = Join-Path $ShimDir 'vibemud.cmd'
   Write-Host '==> Running first-time setup'
   & $VibeMudCmd @SetupArgs
+  if ($LASTEXITCODE -ne 0) { throw "vibemud setup failed with exit code $LASTEXITCODE" }
 }
 
 
@@ -107,6 +115,7 @@ if ($For -eq 'claude' -or $For -eq 'all') {
   Write-Host ''
   Write-Host '==> Installing Claude Code plugin (Windows native path; not yet smoke-verified)'
   & (Join-Path $PSScriptRoot 'install-claude-plugin.ps1') -Scope $Scope -SkipBuild
+  if ($LASTEXITCODE -ne 0) { throw "Claude plugin install failed with exit code $LASTEXITCODE" }
   Write-Claude-QuickStart
 }
 

@@ -365,6 +365,7 @@ pub struct QueueArgs {
 }
 
 pub fn run_vibemud(cli: VibeMudCli) -> Result<()> {
+    enable_windows_vt();
     match cli.command {
         VibeMudCommand::Init => {
             let paths = vibemud_db::init_app()?;
@@ -575,8 +576,55 @@ fn detach_background_command(command: &mut Command) {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn detach_background_command(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+
+    // Console children die with the parent console on Windows: closing the
+    // spawning terminal (or the plugin hook's hidden PowerShell console) sends
+    // CTRL_CLOSE_EVENT to every attached process, and Ctrl+C in that terminal
+    // broadcasts CTRL_C_EVENT the same way. DETACHED_PROCESS starts the
+    // runtime without any console (the Windows equivalent of setsid), and
+    // CREATE_NEW_PROCESS_GROUP keeps it out of the parent's control group.
+    const DETACHED_PROCESS: u32 = 0x0000_0008;
+    const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+    command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+}
+
+#[cfg(not(any(unix, windows)))]
 fn detach_background_command(_command: &mut Command) {}
+
+#[cfg(windows)]
+fn enable_windows_vt() {
+    // HUD/status views emit ANSI escape sequences. Windows Terminal processes
+    // them by default, but the legacy conhost (cmd.exe default console on some
+    // setups) prints them raw unless ENABLE_VIRTUAL_TERMINAL_PROCESSING is set
+    // on the output handle. Best effort: piped/redirected output has no
+    // console mode and is left untouched.
+    type Handle = *mut core::ffi::c_void;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetStdHandle(handle: u32) -> Handle;
+        fn GetConsoleMode(handle: Handle, mode: *mut u32) -> i32;
+        fn SetConsoleMode(handle: Handle, mode: u32) -> i32;
+    }
+    unsafe {
+        let handle = GetStdHandle(STD_OUTPUT_HANDLE);
+        if handle.is_null() {
+            return;
+        }
+        let mut mode = 0u32;
+        if GetConsoleMode(handle, &mut mode) == 0 {
+            return;
+        }
+        let _ = SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
+}
+
+#[cfg(not(windows))]
+fn enable_windows_vt() {}
 
 fn effective_runtime_status(_conn: &rusqlite::Connection) -> Result<String> {
     vibemud_runtime::status_runtime()
@@ -828,6 +876,7 @@ fn runtime_binary_path() -> Result<std::path::PathBuf> {
 }
 
 pub fn run_mudctl(cli: MudCtlCli) -> Result<()> {
+    enable_windows_vt();
     let (_paths, conn) = vibemud_db::open_app()?;
     match cli.command {
         MudCommand::Status => print_status(&conn, false),
@@ -5105,7 +5154,7 @@ fn start_windows_terminal_layout(cli: &str) -> Result<()> {
         .map(|path| path.to_string_lossy().to_string())
         .unwrap_or_else(|_| ".".to_string());
     let mut args: Vec<String> = Vec::new();
-    if std::env::var_os("WT_SESSION").is_some() {
+    if inside_windows_terminal() {
         args.extend(["-w".into(), "0".into()]);
     }
     args.extend([
@@ -5143,6 +5192,22 @@ fn start_windows_terminal_layout(cli: &str) -> Result<()> {
         "VibeMUD Windows Terminal layout started for {cli}; HUD is in the right PowerShell pane."
     );
     Ok(())
+}
+
+fn inside_windows_terminal() -> bool {
+    // WT_SESSION is inherited by nested apps (e.g. VS Code/Cursor launched from
+    // a Windows Terminal tab), so it alone does not prove this process renders
+    // inside WT. VS Code style integrated terminals set TERM_PROGRAM (e.g.
+    // "vscode"); real Windows Terminal leaves it unset or sets
+    // "WindowsTerminal". Passing `-w 0` from a VS Code terminal would inject
+    // panes into an unrelated WT window.
+    if std::env::var_os("WT_SESSION").is_none() {
+        return false;
+    }
+    match std::env::var("TERM_PROGRAM") {
+        Ok(value) => value.is_empty() || value.eq_ignore_ascii_case("WindowsTerminal"),
+        Err(_) => true,
+    }
 }
 
 fn start_tmux_layout(cli: &str) -> Result<()> {
@@ -5270,18 +5335,38 @@ fn command_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
         let candidate = dir.join(name);
-        if candidate.is_file() {
+        if command_candidate_exists(&candidate) {
             return Some(candidate);
         }
         #[cfg(windows)]
         {
             let candidate = dir.join(format!("{name}.exe"));
-            if candidate.is_file() {
+            if command_candidate_exists(&candidate) {
                 return Some(candidate);
             }
         }
     }
     None
+}
+
+fn command_candidate_exists(candidate: &Path) -> bool {
+    if candidate.is_file() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // Windows Store app execution aliases (e.g. wt.exe under WindowsApps)
+        // are IO_REPARSE_TAG_APPEXECLINK reparse points that fs::metadata may
+        // fail to traverse, so is_file() reports false even though the alias
+        // launches fine via CreateProcess. symlink_metadata still sees them.
+        return std::fs::symlink_metadata(candidate)
+            .map(|meta| !meta.is_dir())
+            .unwrap_or(false);
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 fn current_or_path(name: &str) -> PathBuf {
@@ -7040,6 +7125,18 @@ mod tests {
                 && source.contains("powershell_command_invocation"),
             "Windows layout must run panes through PowerShell-compatible command invocations"
         );
+        assert!(
+            source.contains("fn inside_windows_terminal()"),
+            "Windows layout must not trust inherited WT_SESSION (VS Code/Cursor terminals) when targeting -w 0"
+        );
+        assert!(
+            source.contains("DETACHED_PROCESS") && source.contains("CREATE_NEW_PROCESS_GROUP"),
+            "background runtime must detach from the parent console on Windows so closing the hook/terminal console or Ctrl+C cannot kill it"
+        );
+        assert!(
+            source.contains("ENABLE_VIRTUAL_TERMINAL_PROCESSING"),
+            "CLI entry points must enable VT processing so ANSI HUD output renders on legacy conhost"
+        );
     }
 
     #[test]
@@ -7089,6 +7186,26 @@ mod tests {
             dispatcher.contains("stats-select") && dispatcher.contains("map-select"),
             "Windows selectors must reuse the shared bash selector entrypoints via Git Bash when available"
         );
+        assert!(
+            dispatcher.contains("Test-InsideWindowsTerminal"),
+            "Windows dispatcher must not trust inherited WT_SESSION (VS Code/Cursor terminals) when targeting -w 0"
+        );
+        assert!(
+            dispatcher.contains("'-ExecutionPolicy', 'Bypass'"),
+            "HUD pane shell must bypass execution policy so npm .ps1 shims can run"
+        );
+        assert!(
+            dispatcher.contains("\\Windows\\System32\\"),
+            "Git Bash resolution must exclude the WSL bash.exe from System32"
+        );
+        assert!(
+            dispatcher.contains("ConvertTo-CommandLineArgument"),
+            "wt.exe launches must quote arguments (Start-Process joins arrays without quoting)"
+        );
+        assert!(
+            dispatcher.contains("Close-SelectorPanes"),
+            "Windows dispatcher must close verified selector panes on switch/stop/reset instead of stacking wt splits"
+        );
     }
 
     #[test]
@@ -7119,6 +7236,10 @@ mod tests {
         assert!(
             hook.contains("decision: 'block'"),
             "context hook must block prompt expansion so game output stays out of the coding context"
+        );
+        assert!(
+            hook.contains("delete env.NODE_OPTIONS"),
+            "context hook must strip editor debugger bootloaders (VS Code/Cursor JS debug terminals) from dispatcher children"
         );
     }
 
