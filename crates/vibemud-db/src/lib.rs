@@ -825,6 +825,23 @@ CREATE INDEX IF NOT EXISTS idx_daily_quests_date_status ON daily_quests(quest_da
             [now()],
         )?;
     }
+    let regen_backfill_exists: Option<i64> = conn
+        .query_row(
+            "SELECT version FROM schema_migrations WHERE version = 3",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if regen_backfill_exists.is_none() {
+        conn.execute(
+            "UPDATE player_state SET regen = MAX(regen, 3 + level / 3)",
+            [],
+        )?;
+        conn.execute(
+            "INSERT INTO schema_migrations(version, name, applied_at, checksum) VALUES (3, 'regen_backfill', ?1, 'vibemud-regen-backfill-v3')",
+            [now()],
+        )?;
+    }
     Ok(())
 }
 
@@ -3429,7 +3446,7 @@ mod tests {
                 row.get(0)
             })
             .unwrap();
-        assert_eq!(migrations, 2);
+        assert_eq!(migrations, 3);
 
         let equipment_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM equipment_items", [], |row| row.get(0))
@@ -3481,6 +3498,52 @@ mod tests {
         assert_eq!(forest_monsters, 3);
         let goblin_monster = pick_dungeon_monster(&conn, "goblin-den", 7).unwrap();
         assert!(goblin_monster.difficulty_bonus > 0);
+    }
+
+    #[test]
+    fn regen_backfill_migration_raises_stale_regen_without_lowering_existing() {
+        let _guard = test_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("VIBEMUD_HOME", tmp.path());
+        init_app().unwrap();
+        let (_paths, conn) = open_app().unwrap();
+
+        // Simulate two pre-migration saves: one whose regen is stale relative
+        // to the level-based curve, and one whose regen already exceeds it.
+        conn.execute(
+            "INSERT INTO player_state(id, name, class_id, level, xp, xp_to_next, hp, max_hp, mp, max_mp, attack, defense, accuracy, evasion, speed, regen, luck, gold, current_area_id, current_dungeon_id, mode, created_at, updated_at)
+             VALUES ('stale-player', 'Stale', 'warrior', 30, 0, 100, 100, 100, 30, 30, 10, 8, 70, 8, 10, 3, 5, 0, NULL, NULL, 'field', ?1, ?1)",
+            [now()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO player_state(id, name, class_id, level, xp, xp_to_next, hp, max_hp, mp, max_mp, attack, defense, accuracy, evasion, speed, regen, luck, gold, current_area_id, current_dungeon_id, mode, created_at, updated_at)
+             VALUES ('ahead-player', 'Ahead', 'warrior', 3, 0, 100, 100, 100, 30, 30, 10, 8, 70, 8, 10, 10, 5, 0, NULL, NULL, 'field', ?1, ?1)",
+            [now()],
+        )
+        .unwrap();
+        conn.execute("DELETE FROM schema_migrations WHERE version = 3", [])
+            .unwrap();
+
+        migrate(&conn).unwrap();
+
+        let stale_regen: i64 = conn
+            .query_row(
+                "SELECT regen FROM player_state WHERE id = 'stale-player'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stale_regen, 13);
+
+        let ahead_regen: i64 = conn
+            .query_row(
+                "SELECT regen FROM player_state WHERE id = 'ahead-player'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(ahead_regen, 10);
     }
 
     #[test]

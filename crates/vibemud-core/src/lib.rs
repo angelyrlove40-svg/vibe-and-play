@@ -482,6 +482,11 @@ pub fn apply_xp(player: &mut PlayerState, gained: u64) -> Vec<String> {
         player.defense += 2;
         player.accuracy += 1;
         player.evasion += 1;
+        // Monster damage grows linearly with level; regen must grow too or
+        // late-game field sustain collapses into forced death/recovery loops.
+        if player.level % 3 == 0 {
+            player.regen += 1;
+        }
         player.hp = (player.hp + player.max_hp / 3).min(player.max_hp);
         player.mp = (player.mp + player.max_mp / 3).min(player.max_mp);
         player.xp_to_next = xp_to_next(player.level);
@@ -899,6 +904,18 @@ fn danger_bonus(area_id: &str) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_up_grows_regen_every_third_level() {
+        let mut player = PlayerState::default();
+        let base_regen = player.regen;
+        while player.level < 6 {
+            let needed = player.xp_to_next;
+            apply_xp(&mut player, needed);
+        }
+        assert_eq!(player.level, 6);
+        assert_eq!(player.regen, base_regen + 2, "levels 3 and 6 add regen");
+    }
 
     #[test]
     fn xp_curve_is_monotonic() {

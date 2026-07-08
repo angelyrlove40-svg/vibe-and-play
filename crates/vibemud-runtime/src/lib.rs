@@ -797,8 +797,15 @@ fn finish_dungeon_boss_combat(
         .unwrap_or("goblin-den")
         .to_string();
     let reward = dungeon_reward(&dungeon_id);
+    let mut eviction_note = String::new();
+    let tx = conn.unchecked_transaction()?;
+    if !inventory_has_room_for_one(&tx)? {
+        if let Some((evicted_name, evicted_rarity)) = evict_lower_rarity_equipment(&tx, reward.3)? {
+            eviction_note = format!(" ({evicted_name} [{evicted_rarity}] 아이템을 정리.)");
+        }
+    }
     let stored = add_item(
-        conn,
+        &tx,
         reward.0,
         reward.1,
         reward.2,
@@ -806,6 +813,7 @@ fn finish_dungeon_boss_combat(
         Some(100),
         Some(100),
     )?;
+    tx.commit()?;
     let reward_gold = boosted_i64(
         reward.4,
         vibe_fever_multiplier() * equipped_reward_bonus_multiplier(conn, "gold_bonus")?,
@@ -815,7 +823,7 @@ fn finish_dungeon_boss_combat(
     player.mode = "dungeon".to_string();
     clear_dungeon_progress(conn)?;
     if stored {
-        logs.push(format!("Boss reward: {}.", reward.1));
+        logs.push(format!("Boss reward: {}.{eviction_note}", reward.1));
     } else {
         logs.push(format!(
             "Boss reward discarded: 소지품창이 가득 차 {} 아이템이 삭제되었습니다.",
@@ -2029,12 +2037,36 @@ fn acquire_equipment_drop(
     seed: u64,
 ) -> Result<String> {
     if !inventory_has_room_for_one(conn)? {
+        let tx = conn.unchecked_transaction()?;
+        let Some((evicted_name, evicted_rarity)) = evict_lower_rarity_equipment(&tx, &def.rarity)?
+        else {
+            return Ok(format!(
+                "장비 획득 실패: 소지품창이 가득 차 {} [{}] 아이템이 삭제되었습니다.",
+                def.name, def.rarity
+            ));
+        };
+        insert_equipment_drop(&tx, player, def, seed)?;
+        tx.commit()?;
+        let eviction_note = format!(" ({evicted_name} [{evicted_rarity}] 아이템을 정리.)");
         return Ok(format!(
-            "장비 획득 실패: 소지품창이 가득 차 {} [{}] 아이템이 삭제되었습니다.",
-            def.name, def.rarity
+            "장비 획득: {} [{} {} 티어{}] 소지품창에 보관.{eviction_note}",
+            def.name, def.rarity, def.rarity_color, def.tier
         ));
     }
 
+    insert_equipment_drop(conn, player, def, seed)?;
+    Ok(format!(
+        "장비 획득: {} [{} {} 티어{}] 소지품창에 보관.",
+        def.name, def.rarity, def.rarity_color, def.tier
+    ))
+}
+
+fn insert_equipment_drop(
+    conn: &rusqlite::Connection,
+    player: &mut vibemud_core::PlayerState,
+    def: &EquipmentDefinition,
+    seed: u64,
+) -> Result<()> {
     let instance_id = format!(
         "{}-{}-{}",
         def.item_id,
@@ -2045,11 +2077,52 @@ fn acquire_equipment_drop(
         "INSERT INTO inventory_items(id, item_id, item_type, name, rarity, quantity, durability, max_durability, equipped_slot, enhancement_level, acquired_at) VALUES (?1, ?2, ?3, ?4, ?5, 1, 100, 100, NULL, 0, ?6)",
         params![instance_id, def.item_id, def.slot, def.name, def.rarity, vibemud_db::now()],
     )?;
-    upsert_player(conn, player)?;
-    Ok(format!(
-        "장비 획득: {} [{} {} 티어{}] 소지품창에 보관.",
-        def.name, def.rarity, def.rarity_color, def.tier
-    ))
+    upsert_player(conn, player)
+}
+
+/// When the bag is full, frees one slot by deleting the lowest-rarity spare
+/// equipment piece, but only if it is strictly lower rarity than the incoming
+/// drop. Locked, equipped, enhanced, and consumable items are never evicted.
+fn evict_lower_rarity_equipment(
+    conn: &rusqlite::Connection,
+    incoming_rarity: &str,
+) -> Result<Option<(String, String)>> {
+    let Some(incoming_rank) = item_rarity_rank(incoming_rarity) else {
+        return Ok(None);
+    };
+    let mut stmt = conn.prepare(
+        "SELECT id, name, rarity FROM inventory_items
+         WHERE equipped_slot IS NULL AND locked = 0 AND enhancement_level = 0
+           AND item_type != 'consumable'
+         ORDER BY acquired_at ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut worst: Option<(u8, String, String, String)> = None;
+    for row in rows {
+        let (id, name, rarity) = row?;
+        let Some(rank) = item_rarity_rank(&rarity) else {
+            continue;
+        };
+        if worst
+            .as_ref()
+            .is_none_or(|(worst_rank, ..)| rank < *worst_rank)
+        {
+            worst = Some((rank, id, name, rarity));
+        }
+    }
+    match worst {
+        Some((rank, id, name, rarity)) if rank < incoming_rank => {
+            conn.execute("DELETE FROM inventory_items WHERE id = ?1", [id])?;
+            Ok(Some((name, rarity)))
+        }
+        _ => Ok(None),
+    }
 }
 
 fn unequipped_inventory_count(conn: &rusqlite::Connection) -> Result<i64> {
@@ -3567,6 +3640,117 @@ mod tests {
             )
             .unwrap();
         assert_eq!(count, INVENTORY_CAPACITY);
+    }
+
+    #[test]
+    fn higher_rarity_drop_evicts_lowest_rarity_spare_when_inventory_is_full() {
+        let _guard = test_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("VIBEMUD_HOME", tmp.path());
+        vibemud_db::init_app().unwrap();
+        let (_paths, conn) = vibemud_db::open_app().unwrap();
+        let mut player = vibemud_db::load_player(&conn).unwrap();
+        let common = vibemud_db::load_equipment_definition(&conn, "eq-weapon-common-t1")
+            .unwrap()
+            .unwrap();
+        let rare = vibemud_db::load_equipment_definition(&conn, "eq-weapon-rare-t1")
+            .unwrap()
+            .unwrap();
+
+        for index in 0..INVENTORY_CAPACITY {
+            conn.execute(
+                "INSERT INTO inventory_items(id, item_id, item_type, name, rarity, quantity, durability, max_durability, equipped_slot, enhancement_level, acquired_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 100, 100, NULL, 0, ?6)",
+                params![
+                    format!("filled-{index}"),
+                    common.item_id,
+                    common.slot,
+                    common.name,
+                    common.rarity,
+                    vibemud_db::now()
+                ],
+            )
+            .unwrap();
+        }
+
+        let log = acquire_equipment_drop(&conn, &mut player, &rare, 42).unwrap();
+        assert!(
+            log.contains("장비 획득"),
+            "rare drop must be stored, got {log}"
+        );
+        assert!(
+            log.contains("정리"),
+            "log should mention the evicted item, got {log}"
+        );
+        let (total, rare_rows): (i64, i64) = conn
+            .query_row(
+                "SELECT COUNT(*), SUM(CASE WHEN rarity = '희귀' THEN 1 ELSE 0 END)
+                 FROM inventory_items WHERE equipped_slot IS NULL",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(total, INVENTORY_CAPACITY, "capacity must not be exceeded");
+        assert_eq!(rare_rows, 1);
+
+        // A drop that is not strictly higher rarity than the worst spare must
+        // still be discarded.
+        let log = acquire_equipment_drop(&conn, &mut player, &common, 43).unwrap();
+        assert!(
+            log.contains("소지품창이 가득"),
+            "equal rarity must not evict, got {log}"
+        );
+    }
+
+    #[test]
+    fn boss_reward_evicts_lowest_rarity_spare_when_inventory_is_full() {
+        let _guard = test_lock();
+        let tmp = tempfile::tempdir().unwrap();
+        std::env::set_var("VIBEMUD_HOME", tmp.path());
+        vibemud_db::init_app().unwrap();
+        let (_paths, conn) = vibemud_db::open_app().unwrap();
+        let mut player = vibemud_db::load_player(&conn).unwrap();
+        let common = vibemud_db::load_equipment_definition(&conn, "eq-weapon-common-t1")
+            .unwrap()
+            .unwrap();
+
+        for index in 0..INVENTORY_CAPACITY {
+            conn.execute(
+                "INSERT INTO inventory_items(id, item_id, item_type, name, rarity, quantity, durability, max_durability, equipped_slot, enhancement_level, acquired_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 100, 100, NULL, 0, ?6)",
+                params![
+                    format!("filled-{index}"),
+                    common.item_id,
+                    common.slot,
+                    common.name,
+                    common.rarity,
+                    vibemud_db::now()
+                ],
+            )
+            .unwrap();
+        }
+
+        let combat = serde_json::json!({"metadata": {"dungeon_id": "goblin-den"}});
+        let mut logs = Vec::new();
+        finish_dungeon_boss_combat(&conn, &mut player, &combat, &mut logs).unwrap();
+
+        assert!(
+            logs.iter()
+                .any(|line| line.contains("Boss reward: Hector Axe")),
+            "boss reward must be stored, got {logs:?}"
+        );
+        assert!(
+            logs.iter().any(|line| line.contains("정리")),
+            "log should mention the evicted item, got {logs:?}"
+        );
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM inventory_items WHERE equipped_slot IS NULL",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, INVENTORY_CAPACITY, "capacity must not be exceeded");
     }
 
     #[test]
